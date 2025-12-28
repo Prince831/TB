@@ -4,7 +4,7 @@
   "max_position_size": 0.1,
   "stop_loss_pips": 50,
   "take_profit_pips": 100,
-  "max_open_positions": 3,
+  "max_open_positions": 2,
   "check_interval_seconds": 60,
   "connection_check_interval_seconds": 30,
   "reconnect_max_attempts": 3,
@@ -18,21 +18,10 @@
   "rules": [
     {
       "type": "technical",
-      "name": "MA_Crossover",
+      "name": "Simple_Price_MA",
       "enabled": true,
       "params": {
-        "fast_period": 20,
-        "slow_period": 50
-      }
-    },
-    {
-      "type": "technical",
-      "name": "RSI_Oversold_Overbought",
-      "enabled": true,
-      "params": {
-        "period": 14,
-        "oversold": 30,
-        "overbought": 70
+        "ma_period": 20
       }
     },
     {
