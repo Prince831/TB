@@ -60,6 +60,25 @@ bot_status = {
 }
 
 
+def format_date_for_json(date_value):
+    """Helper function to convert date/datetime to ISO format string
+    
+    Handles both datetime objects and strings (from SQLite)
+    """
+    if not date_value:
+        return None
+    
+    if isinstance(date_value, str):
+        # Already a string from SQLite
+        return date_value
+    elif hasattr(date_value, 'isoformat'):
+        # datetime/date object
+        return date_value.isoformat()
+    else:
+        # Fallback: convert to string
+        return str(date_value)
+
+
 @app.route('/')
 def index():
     """Serve the main dashboard page"""
@@ -159,8 +178,8 @@ def get_trades():
                 'profit': trade.get('profit'),
                 'swap': trade.get('swap'),
                 'commission': trade.get('commission'),
-                'entry_time': trade.get('entry_time').isoformat() if trade.get('entry_time') else None,
-                'exit_time': trade.get('exit_time').isoformat() if trade.get('exit_time') else None,
+                'entry_time': format_date_for_json(trade.get('entry_time')),
+                'exit_time': format_date_for_json(trade.get('exit_time')),
                 'comment': trade.get('comment'),
                 'magic_number': trade.get('magic_number')
             })
@@ -196,7 +215,7 @@ def get_positions():
                 'take_profit': pos.get('take_profit'),
                 'profit': pos.get('profit'),
                 'swap': pos.get('swap'),
-                'entry_time': pos.get('entry_time').isoformat() if pos.get('entry_time') else None,
+                'entry_time': format_date_for_json(pos.get('entry_time')),
                 'comment': pos.get('comment'),
                 'magic_number': pos.get('magic_number')
             })
@@ -227,20 +246,8 @@ def get_performance():
         # Convert daily metrics to JSON-serializable format
         daily_list = []
         for metric in daily_metrics:
-            # Handle date conversion (SQLite returns dates as strings)
-            date_value = metric.get('date')
-            if date_value:
-                if isinstance(date_value, str):
-                    # Already a string from SQLite
-                    date_str = date_value
-                else:
-                    # Date object, convert to string
-                    date_str = date_value.isoformat() if hasattr(date_value, 'isoformat') else str(date_value)
-            else:
-                date_str = None
-            
             daily_list.append({
-                'date': date_str,
+                'date': format_date_for_json(metric.get('date')),
                 'starting_balance': metric.get('starting_balance'),
                 'ending_balance': metric.get('ending_balance'),
                 'total_trades': metric.get('total_trades'),
