@@ -89,28 +89,45 @@ def index():
 def get_status():
     """Get bot status"""
     try:
-        # Try to check MT5 connection status
+        # Load actual config to get symbol and timeframe
+        base_dir = Path(__file__).parent.parent.parent
+        config_path = base_dir / 'config' / 'broker_config.json'
+        symbol = 'EURUSD'
+        timeframe = 'M15'
+        
+        try:
+            import json
+            if config_path.exists():
+                with open(config_path, 'r') as f:
+                    broker_config = json.load(f)
+                    symbol = broker_config.get('symbol', 'EURUSD')
+                    timeframe = broker_config.get('timeframe', 'M15')
+        except Exception:
+            pass  # Use defaults if config can't be read
+        
+        # Try to check MT5 connection status (without disconnecting immediately)
         mt5_connected = False
         account_info = None
         
         if MT5Connector:
             try:
-                base_dir = Path(__file__).parent.parent.parent
-                config_path = base_dir / 'config' / 'broker_config.json'
                 sys.path.insert(0, str(base_dir / 'src'))
                 from utils.logger import TradingLogger
                 logger = TradingLogger("DashboardAPI")
                 connector = MT5Connector(str(config_path), logger)
-                mt5_connected = connector.connect()
                 
-                if mt5_connected:
+                # Check connection without forcing disconnect
+                # Only connect if not already connected, and check quickly
+                if connector.is_connected() or connector.connect():
+                    mt5_connected = True
                     account_info = connector.get_account_info()
-                
-                if connector:
+                    # Disconnect only after getting info
                     connector.disconnect()
+                else:
+                    mt5_connected = False
             except Exception as e:
                 # MT5 not available or not configured
-                pass
+                mt5_connected = False
         
         # Check if process is still running
         process = bot_status.get('process')
@@ -126,8 +143,8 @@ def get_status():
         status = {
             'bot_running': is_running,
             'mt5_connected': mt5_connected,
-            'symbol': bot_status.get('symbol', 'EURUSD'),
-            'timeframe': bot_status.get('timeframe', 'M15'),
+            'symbol': symbol,  # Use actual config value
+            'timeframe': timeframe,  # Use actual config value
             'last_update': bot_status.get('last_update'),
             'account_info': account_info,
             'timestamp': datetime.now().isoformat()
@@ -279,28 +296,41 @@ def get_config():
     try:
         import json
         base_dir = Path(__file__).parent.parent.parent
-        config_path = base_dir / 'config' / 'trading_rules.json'
+        trading_rules_path = base_dir / 'config' / 'trading_rules.json'
+        broker_config_path = base_dir / 'config' / 'broker_config.json'
         
-        if config_path.exists():
-            with open(config_path, 'r') as f:
+        # Load trading rules
+        config = {}
+        if trading_rules_path.exists():
+            with open(trading_rules_path, 'r') as f:
                 config = json.load(f)
-            
-            # Don't expose sensitive information
-            safe_config = {
-                'max_risk_per_trade': config.get('max_risk_per_trade'),
-                'max_daily_loss': config.get('max_daily_loss'),
-                'max_position_size': config.get('max_position_size'),
-                'stop_loss_pips': config.get('stop_loss_pips'),
-                'take_profit_pips': config.get('take_profit_pips'),
-                'max_open_positions': config.get('max_open_positions'),
-                'check_interval_seconds': config.get('check_interval_seconds'),
-                'symbol': bot_status.get('symbol'),
-                'timeframe': bot_status.get('timeframe')
-            }
-            
-            return jsonify(safe_config), 200
-        else:
-            return jsonify({'error': 'Config file not found'}), 404
+        
+        # Load broker config for symbol and timeframe
+        symbol = 'EURUSD'
+        timeframe = 'M15'
+        if broker_config_path.exists():
+            try:
+                with open(broker_config_path, 'r') as f:
+                    broker_config = json.load(f)
+                    symbol = broker_config.get('symbol', 'EURUSD')
+                    timeframe = broker_config.get('timeframe', 'M15')
+            except Exception:
+                pass
+        
+        # Don't expose sensitive information
+        safe_config = {
+            'max_risk_per_trade': config.get('max_risk_per_trade'),
+            'max_daily_loss': config.get('max_daily_loss'),
+            'max_position_size': config.get('max_position_size'),
+            'stop_loss_pips': config.get('stop_loss_pips'),
+            'take_profit_pips': config.get('take_profit_pips'),
+            'max_open_positions': config.get('max_open_positions'),
+            'check_interval_seconds': config.get('check_interval_seconds'),
+            'symbol': symbol,  # Use actual config value
+            'timeframe': timeframe  # Use actual config value
+        }
+        
+        return jsonify(safe_config), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
