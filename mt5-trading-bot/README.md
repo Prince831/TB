@@ -17,19 +17,32 @@ A professional algorithmic trading bot for MetaTrader 5 that connects to your br
 
 ## Prerequisites
 
-1. **MetaTrader 5 Terminal**: Download and install from [MetaQuotes](https://www.metatrader5.com/)
-2. **Python 3.8+**: Ensure Python is installed
-3. **MT5 Account**: Demo or live account with your broker
-4. **Broker API Access**: Ensure your broker allows automated trading
+⚠️ **IMPORTANT: Platform Requirement**
+- **Windows Only**: The MetaTrader5 Python package (`MetaTrader5`) is **only available for Windows**
+- This bot requires Windows to run (Windows 7/8/10/11)
+- On macOS/Linux, you'll need to use:
+  - Windows VM (Parallels, VMware, VirtualBox)
+  - Remote Windows server/VPS
+  - Boot Camp (on Mac)
+
+1. **Windows Operating System**: Required for MetaTrader5 Python package
+2. **MetaTrader 5 Terminal**: Download and install from [MetaQuotes](https://www.metatrader5.com/)
+3. **Python 3.8+**: Ensure Python is installed on Windows
+4. **MT5 Account**: Demo or live account with your broker
+5. **Broker API Access**: Ensure your broker allows automated trading
 
 ## Quick Start
 
 ### 1. Install Dependencies
 
+**⚠️ Windows Required**: These commands must be run on Windows.
+
 ```bash
 cd mt5-trading-bot
 pip install -r requirements.txt
 ```
+
+**Note**: On macOS/Linux, `MetaTrader5` package is not available. You must use Windows (or Windows VM/server).
 
 ### 2. Configure Credentials
 

@@ -11,9 +11,19 @@
     <div class="container">
         <header>
             <h1>🚀 MT5 Trading Bot Dashboard</h1>
-            <div class="status-indicator" id="statusIndicator">
-                <span class="status-dot"></span>
-                <span id="statusText">Loading...</span>
+            <div class="header-controls">
+                <div class="status-indicator" id="statusIndicator">
+                    <span class="status-dot"></span>
+                    <span id="statusText">Loading...</span>
+                </div>
+                <div class="bot-controls">
+                    <button id="startBotBtn" class="btn btn-start" onclick="startBot()">
+                        ▶ Start Bot
+                    </button>
+                    <button id="stopBotBtn" class="btn btn-stop" onclick="stopBot()" style="display: none;">
+                        ⏹ Stop Bot
+                    </button>
+                </div>
             </div>
         </header>
 

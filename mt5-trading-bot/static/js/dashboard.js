@@ -56,10 +56,12 @@ async function updateStatus() {
     const botTimeframe = document.getElementById('botTimeframe');
     const accountBalance = document.getElementById('accountBalance');
     const lastUpdate = document.getElementById('lastUpdate');
+    const startBotBtn = document.getElementById('startBotBtn');
+    const stopBotBtn = document.getElementById('stopBotBtn');
 
     // Update status indicator
     if (data.mt5_connected && data.bot_running) {
-        statusDot.className = 'status-dot';
+        statusDot.className = 'status-dot running';
         statusText.textContent = 'Bot Running';
     } else if (data.mt5_connected) {
         statusDot.className = 'status-dot';
@@ -69,23 +71,112 @@ async function updateStatus() {
         statusText.textContent = 'Disconnected';
     }
 
-    // Update bot status section
-    botRunning.textContent = data.bot_running ? 'Running' : 'Stopped';
-    botRunning.className = `status-value ${data.bot_running ? 'running' : 'stopped'}`;
-
-    mt5Connected.textContent = data.mt5_connected ? 'Connected' : 'Disconnected';
-    mt5Connected.className = `status-value ${data.mt5_connected ? 'connected' : 'disconnected'}`;
-
-    botSymbol.textContent = data.symbol || '-';
-    botTimeframe.textContent = data.timeframe || '-';
-
-    if (data.account_info) {
-        accountBalance.textContent = formatCurrency(data.account_info.balance || 0);
+    // Update bot control buttons
+    if (data.bot_running) {
+        startBotBtn.style.display = 'none';
+        stopBotBtn.style.display = 'inline-block';
     } else {
-        accountBalance.textContent = '-';
+        startBotBtn.style.display = 'inline-block';
+        stopBotBtn.style.display = 'none';
     }
 
-    lastUpdate.textContent = data.last_update ? formatDate(data.last_update) : formatDate(data.timestamp);
+    // Update bot status section (if elements exist)
+    if (botRunning) {
+        botRunning.textContent = data.bot_running ? 'Running' : 'Stopped';
+        botRunning.className = `status-value ${data.bot_running ? 'running' : 'stopped'}`;
+    }
+
+    if (mt5Connected) {
+        mt5Connected.textContent = data.mt5_connected ? 'Connected' : 'Disconnected';
+        mt5Connected.className = `status-value ${data.mt5_connected ? 'connected' : 'disconnected'}`;
+    }
+
+    if (botSymbol) botSymbol.textContent = data.symbol || '-';
+    if (botTimeframe) botTimeframe.textContent = data.timeframe || '-';
+
+    if (accountBalance) {
+        if (data.account_info) {
+            accountBalance.textContent = formatCurrency(data.account_info.balance || 0);
+        } else {
+            accountBalance.textContent = '-';
+        }
+    }
+
+    if (lastUpdate) {
+        lastUpdate.textContent = data.last_update ? formatDate(data.last_update) : formatDate(data.timestamp);
+    }
+}
+
+// Start bot
+async function startBot() {
+    const startBtn = document.getElementById('startBotBtn');
+    startBtn.disabled = true;
+    startBtn.textContent = 'Starting...';
+    
+    try {
+        const response = await fetch(`${API_BASE}/bot/start`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            }
+        });
+        
+        const data = await response.json();
+        
+        if (data.success) {
+            alert('Bot started successfully!');
+            // Refresh status
+            await updateStatus();
+        } else {
+            alert(`Failed to start bot: ${data.error || data.message}`);
+            startBtn.disabled = false;
+            startBtn.textContent = '▶ Start Bot';
+        }
+    } catch (error) {
+        console.error('Error starting bot:', error);
+        alert(`Error starting bot: ${error.message}`);
+        startBtn.disabled = false;
+        startBtn.textContent = '▶ Start Bot';
+    }
+}
+
+// Stop bot
+async function stopBot() {
+    const stopBtn = document.getElementById('stopBotBtn');
+    stopBtn.disabled = true;
+    stopBtn.textContent = 'Stopping...';
+    
+    if (!confirm('Are you sure you want to stop the trading bot?')) {
+        stopBtn.disabled = false;
+        stopBtn.textContent = '⏹ Stop Bot';
+        return;
+    }
+    
+    try {
+        const response = await fetch(`${API_BASE}/bot/stop`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            }
+        });
+        
+        const data = await response.json();
+        
+        if (data.success) {
+            alert('Bot stopped successfully!');
+            // Refresh status
+            await updateStatus();
+        } else {
+            alert(`Failed to stop bot: ${data.error || data.message}`);
+            stopBtn.disabled = false;
+            stopBtn.textContent = '⏹ Stop Bot';
+        }
+    } catch (error) {
+        console.error('Error stopping bot:', error);
+        alert(`Error stopping bot: ${error.message}`);
+        stopBtn.disabled = false;
+        stopBtn.textContent = '⏹ Stop Bot';
+    }
 }
 
 // Update performance metrics

@@ -5,6 +5,9 @@ Provides REST API endpoints for monitoring and managing the bot
 from flask import Flask, jsonify, request, render_template
 from pathlib import Path
 import sys
+import subprocess
+import platform
+import os
 from datetime import datetime, timedelta
 from typing import Dict, Any, Optional
 
@@ -51,7 +54,9 @@ bot_status = {
     'running': False,
     'last_update': None,
     'symbol': 'EURUSD',
-    'timeframe': 'M15'
+    'timeframe': 'M15',
+    'process': None,
+    'pid': None
 }
 
 
@@ -88,8 +93,19 @@ def get_status():
                 # MT5 not available or not configured
                 pass
         
+        # Check if process is still running
+        process = bot_status.get('process')
+        is_running = bot_status.get('running', False)
+        if process:
+            if process.poll() is not None:
+                # Process has terminated
+                is_running = False
+                bot_status['running'] = False
+                bot_status['process'] = None
+                bot_status['pid'] = None
+        
         status = {
-            'bot_running': bot_status.get('running', False),
+            'bot_running': is_running,
             'mt5_connected': mt5_connected,
             'symbol': bot_status.get('symbol', 'EURUSD'),
             'timeframe': bot_status.get('timeframe', 'M15'),
@@ -265,6 +281,157 @@ def get_config():
             return jsonify({'error': 'Config file not found'}), 404
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/bot/start', methods=['POST'])
+def start_bot():
+    """Start the trading bot"""
+    try:
+        # Check if bot is already running
+        if bot_status.get('running', False):
+            # Check if process is still alive
+            process = bot_status.get('process')
+            if process:
+                if process.poll() is None:  # Process is still running
+                    return jsonify({
+                        'success': False,
+                        'message': 'Bot is already running',
+                        'pid': bot_status.get('pid')
+                    }), 400
+                else:
+                    # Process died, reset status
+                    bot_status['running'] = False
+                    bot_status['process'] = None
+                    bot_status['pid'] = None
+        
+        # Get base directory
+        base_dir = Path(__file__).parent.parent.parent
+        main_script = base_dir / 'main.py'
+        
+        if not main_script.exists():
+            return jsonify({
+                'success': False,
+                'error': 'main.py not found'
+            }), 404
+        
+        # Determine Python command based on platform
+        try:
+            import shutil
+            # Try py launcher first on Windows, then python, then python3
+            if platform.system() == 'Windows':
+                python_cmd = shutil.which('py') or shutil.which('python') or 'python'
+            else:
+                python_cmd = shutil.which('python3') or shutil.which('python') or 'python3'
+        except:
+            python_cmd = 'python' if platform.system() == 'Windows' else 'python3'
+        
+        # Start the bot process
+        try:
+            # Change to the base directory
+            # On Windows, use CREATE_NEW_PROCESS_GROUP for proper termination
+            creation_flags = 0
+            if platform.system() == 'Windows':
+                creation_flags = subprocess.CREATE_NEW_PROCESS_GROUP
+            
+            process = subprocess.Popen(
+                [python_cmd, str(main_script)],
+                cwd=str(base_dir),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                creationflags=creation_flags
+            )
+            
+            bot_status['process'] = process
+            bot_status['pid'] = process.pid
+            bot_status['running'] = True
+            bot_status['last_update'] = datetime.now().isoformat()
+            
+            return jsonify({
+                'success': True,
+                'message': 'Bot started successfully',
+                'pid': process.pid,
+                'timestamp': datetime.now().isoformat()
+            }), 200
+        except Exception as e:
+            return jsonify({
+                'success': False,
+                'error': f'Failed to start bot: {str(e)}'
+            }), 500
+            
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'error': str(e)
+        }), 500
+
+
+@app.route('/api/bot/stop', methods=['POST'])
+def stop_bot():
+    """Stop the trading bot"""
+    try:
+        process = bot_status.get('process')
+        
+        if not process:
+            # Check if there's a PID but no process object
+            pid = bot_status.get('pid')
+            if pid:
+                try:
+                    if platform.system() == 'Windows':
+                        import signal
+                        os.kill(pid, signal.SIGTERM)
+                    else:
+                        os.kill(pid, 15)  # SIGTERM
+                except:
+                    pass
+            
+            bot_status['running'] = False
+            bot_status['process'] = None
+            bot_status['pid'] = None
+            
+            return jsonify({
+                'success': True,
+                'message': 'Bot stopped (process not found)',
+                'timestamp': datetime.now().isoformat()
+            }), 200
+        
+        # Check if process is still running
+        if process.poll() is None:
+            # Process is still running, terminate it
+            try:
+                if platform.system() == 'Windows':
+                    process.terminate()
+                    process.wait(timeout=5)
+                else:
+                    process.terminate()
+                    process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                # Force kill if it doesn't terminate
+                process.kill()
+                process.wait()
+            except Exception as e:
+                # Try to kill if terminate fails
+                try:
+                    process.kill()
+                    process.wait()
+                except:
+                    pass
+        
+        bot_status['running'] = False
+        bot_status['process'] = None
+        bot_status['pid'] = None
+        bot_status['last_update'] = datetime.now().isoformat()
+        
+        return jsonify({
+            'success': True,
+            'message': 'Bot stopped successfully',
+            'timestamp': datetime.now().isoformat()
+        }), 200
+        
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'error': str(e)
+        }), 500
 
 
 @app.route('/api/health', methods=['GET'])
