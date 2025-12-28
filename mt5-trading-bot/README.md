@@ -11,6 +11,8 @@ A professional algorithmic trading bot for MetaTrader 5 that connects to your br
 - ✅ **Real-time Monitoring**: Live account and position monitoring
 - ✅ **Comprehensive Logging**: Detailed logs for all trading activities
 - ✅ **Safety Features**: Daily loss limits, maximum positions, margin checks
+- ✅ **Web Dashboard**: Beautiful web interface for monitoring trades, positions, and performance
+- ✅ **Database**: SQLite database for trade history and performance tracking
 
 ## Prerequisites
 
@@ -28,10 +30,24 @@ A professional algorithmic trading bot for MetaTrader 5 that connects to your br
 pip install -r requirements.txt
 ```
 
-3. **Configure your broker settings**:
+3. **Configure your broker settings** (Choose one method):
+
+   **Option A: Environment Variables (RECOMMENDED - Most Secure)**
+   ```bash
+   # Run the interactive setup script
+   python setup_credentials.py
+   
+   # Or manually create .env file from template
+   cp .env.example .env
+   # Edit .env with your actual credentials
+   ```
+   
+   **Option B: Config File**
    - Edit `config/broker_config.json`
    - Add your MT5 account login, password, and server
    - Set your trading symbol and timeframe
+   
+   **Note**: Environment variables override config file values.
 
 4. **Configure trading rules**:
    - Edit `config/trading_rules.json`
@@ -79,6 +95,29 @@ pip install -r requirements.txt
 - `stop_loss_pips`: Default stop loss in pips
 - `take_profit_pips`: Default take profit in pips
 - `max_open_positions`: Maximum number of open positions
+
+## Web Dashboard
+
+The bot includes a web-based dashboard for monitoring trades, positions, and performance.
+
+### Start the Dashboard
+
+```bash
+python run_dashboard.py
+```
+
+Then open your browser to: **http://localhost:5000**
+
+### Dashboard Features
+
+- 📊 **Real-time Metrics**: Total profit, win rate, profit factor, drawdown
+- 📈 **Performance Charts**: Daily performance and profit distribution
+- 💼 **Position Management**: Monitor all open positions
+- 📝 **Trade History**: View complete trade history
+- 🔍 **Bot Status**: Monitor bot and MT5 connection status
+- 📱 **Responsive Design**: Works on desktop and mobile
+
+See `DASHBOARD_README.md` for complete documentation.
 
 ## Usage
 

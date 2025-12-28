@@ -1,0 +1,319 @@
+// Dashboard JavaScript
+const API_BASE = '/api';
+
+// Chart instances
+let dailyChart = null;
+let profitChart = null;
+
+// Update interval (5 seconds)
+const UPDATE_INTERVAL = 5000;
+
+// Format currency
+function formatCurrency(value) {
+    return new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: 'USD',
+        minimumFractionDigits: 2
+    }).format(value);
+}
+
+// Format percentage
+function formatPercent(value) {
+    return `${value.toFixed(2)}%`;
+}
+
+// Format date
+function formatDate(dateString) {
+    if (!dateString) return '-';
+    const date = new Date(dateString);
+    return date.toLocaleString();
+}
+
+// Fetch API data
+async function fetchAPI(endpoint) {
+    try {
+        const response = await fetch(`${API_BASE}${endpoint}`);
+        if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
+        return await response.json();
+    } catch (error) {
+        console.error(`Error fetching ${endpoint}:`, error);
+        return null;
+    }
+}
+
+// Update bot status
+async function updateStatus() {
+    const data = await fetchAPI('/status');
+    if (!data) return;
+
+    const statusDot = document.querySelector('.status-dot');
+    const statusText = document.getElementById('statusText');
+    const botRunning = document.getElementById('botRunning');
+    const mt5Connected = document.getElementById('mt5Connected');
+    const botSymbol = document.getElementById('botSymbol');
+    const botTimeframe = document.getElementById('botTimeframe');
+    const accountBalance = document.getElementById('accountBalance');
+    const lastUpdate = document.getElementById('lastUpdate');
+
+    // Update status indicator
+    if (data.mt5_connected && data.bot_running) {
+        statusDot.className = 'status-dot';
+        statusText.textContent = 'Bot Running';
+    } else if (data.mt5_connected) {
+        statusDot.className = 'status-dot';
+        statusText.textContent = 'Connected (Bot Stopped)';
+    } else {
+        statusDot.className = 'status-dot disconnected';
+        statusText.textContent = 'Disconnected';
+    }
+
+    // Update bot status section
+    botRunning.textContent = data.bot_running ? 'Running' : 'Stopped';
+    botRunning.className = `status-value ${data.bot_running ? 'running' : 'stopped'}`;
+
+    mt5Connected.textContent = data.mt5_connected ? 'Connected' : 'Disconnected';
+    mt5Connected.className = `status-value ${data.mt5_connected ? 'connected' : 'disconnected'}`;
+
+    botSymbol.textContent = data.symbol || '-';
+    botTimeframe.textContent = data.timeframe || '-';
+
+    if (data.account_info) {
+        accountBalance.textContent = formatCurrency(data.account_info.balance || 0);
+    } else {
+        accountBalance.textContent = '-';
+    }
+
+    lastUpdate.textContent = data.last_update ? formatDate(data.last_update) : formatDate(data.timestamp);
+}
+
+// Update performance metrics
+async function updatePerformance() {
+    const data = await fetchAPI('/performance');
+    if (!data || !data.statistics) return;
+
+    const stats = data.statistics;
+
+    // Update metric cards
+    const totalProfit = document.getElementById('totalProfit');
+    const winRate = document.getElementById('winRate');
+    const totalTrades = document.getElementById('totalTrades');
+    const profitFactor = document.getElementById('profitFactor');
+    const maxDrawdown = document.getElementById('maxDrawdown');
+
+    totalProfit.textContent = formatCurrency(stats.total_profit || 0);
+    totalProfit.className = `metric-value ${(stats.total_profit || 0) >= 0 ? 'positive' : 'negative'}`;
+
+    winRate.textContent = formatPercent(stats.win_rate || 0);
+    totalTrades.textContent = stats.total_trades || 0;
+    profitFactor.textContent = (stats.profit_factor || 0).toFixed(2);
+    maxDrawdown.textContent = formatPercent(Math.abs(stats.max_drawdown_pct || 0));
+
+    // Update daily performance chart
+    if (data.daily_metrics && data.daily_metrics.length > 0) {
+        updateDailyChart(data.daily_metrics);
+    }
+
+    // Update profit distribution chart
+    if (data.statistics.total_trades > 0) {
+        updateProfitChart(stats);
+    }
+}
+
+// Update positions
+async function updatePositions() {
+    const data = await fetchAPI('/positions');
+    if (!data) return;
+
+    const openPositions = document.getElementById('openPositions');
+    openPositions.textContent = data.count || 0;
+
+    const tbody = document.getElementById('positionsBody');
+    if (data.positions && data.positions.length > 0) {
+        tbody.innerHTML = data.positions.map(pos => `
+            <tr>
+                <td>${pos.ticket}</td>
+                <td>${pos.symbol}</td>
+                <td>${pos.order_type}</td>
+                <td>${pos.volume}</td>
+                <td>${pos.entry_price.toFixed(5)}</td>
+                <td>${pos.current_price ? pos.current_price.toFixed(5) : '-'}</td>
+                <td class="${(pos.profit || 0) >= 0 ? 'positive' : 'negative'}">${formatCurrency(pos.profit || 0)}</td>
+                <td>${pos.stop_loss ? pos.stop_loss.toFixed(5) : '-'}</td>
+                <td>${pos.take_profit ? pos.take_profit.toFixed(5) : '-'}</td>
+                <td>${formatDate(pos.entry_time)}</td>
+            </tr>
+        `).join('');
+    } else {
+        tbody.innerHTML = '<tr><td colspan="10" class="no-data">No open positions</td></tr>';
+    }
+}
+
+// Update trades
+async function updateTrades() {
+    const data = await fetchAPI('/trades?limit=50');
+    if (!data) return;
+
+    const tbody = document.getElementById('tradesBody');
+    if (data.trades && data.trades.length > 0) {
+        tbody.innerHTML = data.trades.map(trade => `
+            <tr>
+                <td>${trade.ticket}</td>
+                <td>${trade.symbol}</td>
+                <td>${trade.order_type}</td>
+                <td>${trade.volume}</td>
+                <td>${trade.entry_price.toFixed(5)}</td>
+                <td>${trade.exit_price ? trade.exit_price.toFixed(5) : '-'}</td>
+                <td class="${(trade.profit || 0) >= 0 ? 'positive' : 'negative'}">${formatCurrency(trade.profit || 0)}</td>
+                <td>${formatDate(trade.entry_time)}</td>
+                <td>${formatDate(trade.exit_time)}</td>
+            </tr>
+        `).join('');
+    } else {
+        tbody.innerHTML = '<tr><td colspan="9" class="no-data">No trades yet</td></tr>';
+    }
+}
+
+// Update daily performance chart
+function updateDailyChart(dailyMetrics) {
+    const ctx = document.getElementById('dailyChart');
+    if (!ctx) return;
+
+    const labels = dailyMetrics.map(m => {
+        const date = new Date(m.date);
+        return date.toLocaleDateString();
+    }).reverse();
+
+    const profitData = dailyMetrics.map(m => m.total_profit || 0).reverse();
+    const balanceData = dailyMetrics.map(m => m.ending_balance || 0).reverse();
+
+    if (dailyChart) {
+        dailyChart.destroy();
+    }
+
+    dailyChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: labels,
+            datasets: [
+                {
+                    label: 'Daily Profit',
+                    data: profitData,
+                    borderColor: 'rgb(16, 185, 129)',
+                    backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                    tension: 0.4,
+                    yAxisID: 'y'
+                },
+                {
+                    label: 'Balance',
+                    data: balanceData,
+                    borderColor: 'rgb(102, 126, 234)',
+                    backgroundColor: 'rgba(102, 126, 234, 0.1)',
+                    tension: 0.4,
+                    yAxisID: 'y1'
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: true,
+            plugins: {
+                legend: {
+                    display: true,
+                    position: 'top'
+                }
+            },
+            scales: {
+                y: {
+                    type: 'linear',
+                    display: true,
+                    position: 'left',
+                    title: {
+                        display: true,
+                        text: 'Daily Profit ($)'
+                    }
+                },
+                y1: {
+                    type: 'linear',
+                    display: true,
+                    position: 'right',
+                    title: {
+                        display: true,
+                        text: 'Balance ($)'
+                    },
+                    grid: {
+                        drawOnChartArea: false
+                    }
+                }
+            }
+        }
+    });
+}
+
+// Update profit distribution chart
+function updateProfitChart(stats) {
+    const ctx = document.getElementById('profitChart');
+    if (!ctx) return;
+
+    const labels = ['Winning Trades', 'Losing Trades'];
+    const data = [
+        stats.winning_trades || 0,
+        stats.losing_trades || 0
+    ];
+    const colors = ['rgb(16, 185, 129)', 'rgb(239, 68, 68)'];
+
+    if (profitChart) {
+        profitChart.destroy();
+    }
+
+    profitChart = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+            labels: labels,
+            datasets: [{
+                data: data,
+                backgroundColor: colors,
+                borderWidth: 2,
+                borderColor: '#fff'
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: true,
+            plugins: {
+                legend: {
+                    display: true,
+                    position: 'bottom'
+                }
+            }
+        }
+    });
+}
+
+// Main update function
+async function updateDashboard() {
+    await Promise.all([
+        updateStatus(),
+        updatePerformance(),
+        updatePositions(),
+        updateTrades()
+    ]);
+}
+
+// Initialize dashboard
+async function initDashboard() {
+    console.log('Initializing dashboard...');
+    
+    // Initial load
+    await updateDashboard();
+
+    // Set up periodic updates
+    setInterval(updateDashboard, UPDATE_INTERVAL);
+
+    console.log('Dashboard initialized. Updating every', UPDATE_INTERVAL / 1000, 'seconds');
+}
+
+// Start when page loads
+window.addEventListener('load', initDashboard);
+
