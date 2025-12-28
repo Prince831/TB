@@ -85,8 +85,17 @@ class TradingBot:
         self.db = TradeDatabase()
         self.logger.info("Database initialized for trade history tracking")
         
-        # Trading parameters
-        self.symbol = self.broker_config.get('symbol', 'EURUSD')
+        # Trading parameters - support multiple symbols
+        # If 'symbols' array is provided, use it; otherwise fall back to single 'symbol'
+        symbols_config = self.broker_config.get('symbols', None)
+        if symbols_config and isinstance(symbols_config, list) and len(symbols_config) > 0:
+            self.symbols = symbols_config
+            self.symbol = self.symbols[0]  # Keep for backward compatibility
+        else:
+            # Single symbol mode (backward compatible)
+            single_symbol = self.broker_config.get('symbol', 'EURUSD')
+            self.symbols = [single_symbol]
+            self.symbol = single_symbol
         self.timeframe = self.broker_config.get('timeframe', 'M15')
         # Get check interval from config, default to 60 seconds
         self.check_interval = self.rules_config.get('check_interval_seconds', 60)
@@ -247,17 +256,19 @@ class TradingBot:
             # Store daily starting balance for performance tracking
             self.daily_starting_balance = account_info['balance']
         
-        # Display symbol info
-        symbol_info = self.connector.get_symbol_info(self.symbol)
-        if symbol_info:
-            self.logger.info(f"Trading Symbol: {self.symbol}")
-            self.logger.info(f"Current Bid: {symbol_info['bid']}, Ask: {symbol_info['ask']}")
+        # Display symbol info for all symbols
+        self.logger.info(f"Trading Symbols: {', '.join(self.symbols)}")
+        for symbol in self.symbols:
+            symbol_info = self.connector.get_symbol_info(symbol)
+            if symbol_info:
+                self.logger.info(f"  {symbol}: Bid: {symbol_info['bid']}, Ask: {symbol_info['ask']}")
         
         # Sync existing positions to database
         self._sync_positions_to_database()
         
         self.running = True
-        self.logger.info(f"Bot started. Monitoring {self.symbol} on {self.timeframe} timeframe")
+        symbols_str = ', '.join(self.symbols) if len(self.symbols) > 1 else self.symbols[0]
+        self.logger.info(f"Bot started. Monitoring {symbols_str} on {self.timeframe} timeframe")
         self.logger.info(f"Check interval: {self.check_interval} seconds")
         self.logger.info("-" * 60)
         
@@ -265,7 +276,7 @@ class TradingBot:
         self.run()
     
     def run(self):
-        """Main trading loop"""
+        """Main trading loop - supports multiple symbols"""
         iteration = 0
         
         while self.running:
@@ -280,50 +291,55 @@ class TradingBot:
                     time.sleep(self.check_interval)
                     continue
                 
-                # Get current positions
-                positions = self.connector.get_positions(self.symbol)
-                self.logger.info(f"Open positions: {len(positions)}")
+                # Process each symbol
+                for symbol in self.symbols:
+                    self.logger.info(f"\n--- Processing {symbol} ---")
+                    
+                    # Get current positions for this symbol
+                    positions = self.connector.get_positions(symbol)
+                    all_positions = self.connector.get_positions()  # Get all positions for risk management
+                    self.logger.info(f"Open positions for {symbol}: {len(positions)}")
+                    self.logger.info(f"Total open positions: {len(all_positions)}")
+                    
+                    # Update positions in database
+                    self._sync_positions_to_database()
+                    
+                    # Risk validation (using all positions for account-level checks)
+                    risk_validation = self.risk_manager.validate_trade(
+                        account_info, all_positions, symbol
+                    )
+                    
+                    if not risk_validation['allowed']:
+                        self.logger.warning(f"Trade not allowed for {symbol}: {', '.join(risk_validation['reasons'])}")
+                        continue
+                    
+                    # Get market data
+                    df = self.market_data.get_rates(symbol, self.timeframe, 1000)
+                    if df is None or df.empty:
+                        self.logger.warning(f"Failed to get market data for {symbol}. Skipping.")
+                        continue
+                    
+                    # Calculate indicators
+                    df = self.market_data.calculate_indicators(df)
+                    
+                    # Evaluate rules
+                    signals = self.rule_engine.evaluate_rules(df, account_info, positions)
+                    
+                    self.logger.info(f"{symbol} - Signal evaluation: {signals['reason']}")
+                    
+                    # Execute trades based on signals
+                    if signals['close_all']:
+                        self.handle_close_all_signal()
+                    elif signals['buy'] and not signals['hold']:
+                        self.handle_buy_signal(df, account_info, positions, symbol=symbol)
+                    elif signals['sell'] and not signals['hold']:
+                        self.handle_sell_signal(df, account_info, positions, symbol=symbol)
+                    else:
+                        self.logger.info(f"{symbol} - No trading action. Holding positions.")
                 
-                # Update positions in database
-                self._sync_positions_to_database()
-                
-                # Risk validation
-                risk_validation = self.risk_manager.validate_trade(
-                    account_info, positions, self.symbol
-                )
-                
-                if not risk_validation['allowed']:
-                    self.logger.warning(f"Trade not allowed: {', '.join(risk_validation['reasons'])}")
-                    time.sleep(self.check_interval)
-                    continue
-                
-                # Get market data
-                df = self.market_data.get_rates(self.symbol, self.timeframe, 1000)
-                if df is None or df.empty:
-                    self.logger.warning("Failed to get market data. Skipping iteration.")
-                    time.sleep(self.check_interval)
-                    continue
-                
-                # Calculate indicators
-                df = self.market_data.calculate_indicators(df)
-                
-                # Evaluate rules
-                signals = self.rule_engine.evaluate_rules(df, account_info, positions)
-                
-                self.logger.info(f"Signal evaluation: {signals['reason']}")
-                
-                # Execute trades based on signals
-                if signals['close_all']:
-                    self.handle_close_all_signal()
-                elif signals['buy'] and not signals['hold']:
-                    self.handle_buy_signal(df, account_info, positions)
-                elif signals['sell'] and not signals['hold']:
-                    self.handle_sell_signal(df, account_info, positions)
-                else:
-                    self.logger.info("No trading action. Holding positions.")
-                
-                # Display risk summary
-                risk_summary = self.risk_manager.get_risk_summary(account_info, positions)
+                # Display risk summary (account-level)
+                all_positions = self.connector.get_positions()
+                risk_summary = self.risk_manager.get_risk_summary(account_info, all_positions)
                 self.logger.info(f"Account Equity: {risk_summary['equity']:.2f}")
                 self.logger.info(f"Daily P&L: {risk_summary['profit']:.2f} ({risk_summary['profit_pct']:.2f}%)")
                 
@@ -343,7 +359,7 @@ class TradingBot:
         self.cleanup()
     
     def handle_trade_signal(self, is_buy: bool, df, account_info: Dict[str, Any], 
-                           positions: List[Dict[str, Any]]) -> None:
+                           positions: List[Dict[str, Any]], symbol: Optional[str] = None) -> None:
         """Handle buy or sell signal (refactored to eliminate duplicate code)
         
         Args:
@@ -351,30 +367,34 @@ class TradingBot:
             df: Market data DataFrame
             account_info: Account information dictionary
             positions: List of current positions
+            symbol: Trading symbol (if None, uses self.symbol for backward compatibility)
         """
+        # Use provided symbol or fall back to self.symbol
+        trading_symbol = symbol if symbol else self.symbol
+        
         signal_type = "BUY" if is_buy else "SELL"
         signal_emoji = "🟢" if is_buy else "🔴"
-        self.logger.info(f"{signal_emoji} {signal_type} SIGNAL DETECTED")
+        self.logger.info(f"{signal_emoji} {signal_type} SIGNAL DETECTED for {trading_symbol}")
         
-        # Check if we already have a position of this type
+        # Check if we already have a position of this type for this symbol
         position_type = mt5.POSITION_TYPE_BUY if is_buy else mt5.POSITION_TYPE_SELL
-        existing_positions = [p for p in positions if p.get('type') == position_type]
+        existing_positions = [p for p in positions if p.get('type') == position_type and p.get('symbol') == trading_symbol]
         if existing_positions:
-            self.logger.info(f"Already have {signal_type.lower()} position. Skipping.")
+            self.logger.info(f"Already have {signal_type.lower()} position for {trading_symbol}. Skipping.")
             return
         
         # Get current price
-        current_price_data = self.market_data.get_current_price(self.symbol)
+        current_price_data = self.market_data.get_current_price(trading_symbol)
         if not current_price_data:
             self.logger.error("Failed to get current price")
             return
         
         # Use ask for buy, bid for sell
         entry_price = current_price_data['ask'] if is_buy else current_price_data['bid']
-        symbol_info = self.connector.get_symbol_info(self.symbol)
+        symbol_info = self.connector.get_symbol_info(trading_symbol)
         
         if not symbol_info:
-            self.logger.error("Failed to get symbol information")
+            self.logger.error(f"Failed to get symbol information for {trading_symbol}")
             return
         
         # Calculate stop loss and take profit (pass symbol_info for correct point value)
@@ -390,7 +410,7 @@ class TradingBot:
             account_info['balance'],
             entry_price,
             stop_loss,
-            self.symbol,
+            trading_symbol,
             symbol_info,
             account_info.get('currency')
         )
@@ -407,19 +427,19 @@ class TradingBot:
         # Place order
         if is_buy:
             result = self.order_manager.place_buy_order(
-                symbol=self.symbol,
+                symbol=trading_symbol,
                 volume=lot_size,
                 sl=stop_loss,
                 tp=take_profit,
-                comment="Bot Buy Signal"
+                comment=f"Bot Buy Signal {trading_symbol}"
             )
         else:
             result = self.order_manager.place_sell_order(
-                symbol=self.symbol,
+                symbol=trading_symbol,
                 volume=lot_size,
                 sl=stop_loss,
                 tp=take_profit,
-                comment="Bot Sell Signal"
+                comment=f"Bot Sell Signal {trading_symbol}"
             )
         
         if result['success']:
@@ -436,7 +456,7 @@ class TradingBot:
                     # Log to trades table (as open trade, exit will be updated when closed)
                     self.db.add_trade({
                         'ticket': order_ticket,
-                        'symbol': self.symbol,
+                        'symbol': trading_symbol,
                         'order_type': signal_type,
                         'volume': lot_size,
                         'entry_price': entry_price,
@@ -450,7 +470,7 @@ class TradingBot:
                     # Also track as open position
                     self.db.update_position({
                         'ticket': order_ticket,
-                        'symbol': self.symbol,
+                        'symbol': trading_symbol,
                         'order_type': signal_type,
                         'volume': lot_size,
                         'entry_price': entry_price,
@@ -468,13 +488,13 @@ class TradingBot:
         else:
             self.logger.error(f"❌ {signal_type} order failed: {result.get('error')}")
     
-    def handle_buy_signal(self, df, account_info, positions):
+    def handle_buy_signal(self, df, account_info, positions, symbol: Optional[str] = None):
         """Handle buy signal (wrapper for backward compatibility)"""
-        self.handle_trade_signal(is_buy=True, df=df, account_info=account_info, positions=positions)
+        self.handle_trade_signal(is_buy=True, df=df, account_info=account_info, positions=positions, symbol=symbol)
     
-    def handle_sell_signal(self, df, account_info, positions):
+    def handle_sell_signal(self, df, account_info, positions, symbol: Optional[str] = None):
         """Handle sell signal (wrapper for backward compatibility)"""
-        self.handle_trade_signal(is_buy=False, df=df, account_info=account_info, positions=positions)
+        self.handle_trade_signal(is_buy=False, df=df, account_info=account_info, positions=positions, symbol=symbol)
     
     def handle_close_all_signal(self):
         """Handle close all positions signal"""

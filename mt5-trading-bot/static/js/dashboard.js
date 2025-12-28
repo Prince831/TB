@@ -91,7 +91,17 @@ async function updateStatus() {
         mt5Connected.className = `status-value ${data.mt5_connected ? 'connected' : 'disconnected'}`;
     }
 
-    if (botSymbol) botSymbol.textContent = data.symbol || '-';
+    // Display symbols (support multiple symbols)
+    if (botSymbol) {
+        const symbolLabel = document.getElementById('symbolLabel');
+        if (data.symbols && data.symbols.length > 1) {
+            botSymbol.textContent = data.symbols.join(', ') || data.symbol || '-';
+            if (symbolLabel) symbolLabel.textContent = 'Symbols:';
+        } else {
+            botSymbol.textContent = data.symbol || '-';
+            if (symbolLabel) symbolLabel.textContent = 'Symbol:';
+        }
+    }
     if (botTimeframe) botTimeframe.textContent = data.timeframe || '-';
 
     if (accountBalance) {

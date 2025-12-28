@@ -89,10 +89,11 @@ def index():
 def get_status():
     """Get bot status"""
     try:
-        # Load actual config to get symbol and timeframe
+        # Load actual config to get symbol(s) and timeframe
         base_dir = Path(__file__).parent.parent.parent
         config_path = base_dir / 'config' / 'broker_config.json'
         symbol = 'EURUSD'
+        symbols = ['EURUSD']
         timeframe = 'M15'
         
         try:
@@ -100,7 +101,14 @@ def get_status():
             if config_path.exists():
                 with open(config_path, 'r') as f:
                     broker_config = json.load(f)
-                    symbol = broker_config.get('symbol', 'EURUSD')
+                    # Support both single symbol and multiple symbols
+                    symbols_config = broker_config.get('symbols', None)
+                    if symbols_config and isinstance(symbols_config, list) and len(symbols_config) > 0:
+                        symbols = symbols_config
+                        symbol = symbols[0]  # Use first for display
+                    else:
+                        symbol = broker_config.get('symbol', 'EURUSD')
+                        symbols = [symbol]
                     timeframe = broker_config.get('timeframe', 'M15')
         except Exception:
             pass  # Use defaults if config can't be read
@@ -143,7 +151,8 @@ def get_status():
         status = {
             'bot_running': is_running,
             'mt5_connected': mt5_connected,
-            'symbol': symbol,  # Use actual config value
+            'symbol': symbol,  # Primary symbol (for backward compatibility)
+            'symbols': symbols,  # All symbols being monitored
             'timeframe': timeframe,  # Use actual config value
             'last_update': bot_status.get('last_update'),
             'account_info': account_info,
@@ -320,14 +329,22 @@ def get_config():
             with open(trading_rules_path, 'r') as f:
                 config = json.load(f)
         
-        # Load broker config for symbol and timeframe
+        # Load broker config for symbol(s) and timeframe
         symbol = 'EURUSD'
+        symbols = ['EURUSD']
         timeframe = 'M15'
         if broker_config_path.exists():
             try:
                 with open(broker_config_path, 'r') as f:
                     broker_config = json.load(f)
-                    symbol = broker_config.get('symbol', 'EURUSD')
+                    # Support both single symbol and multiple symbols
+                    symbols_config = broker_config.get('symbols', None)
+                    if symbols_config and isinstance(symbols_config, list) and len(symbols_config) > 0:
+                        symbols = symbols_config
+                        symbol = symbols[0]  # Use first for display
+                    else:
+                        symbol = broker_config.get('symbol', 'EURUSD')
+                        symbols = [symbol]
                     timeframe = broker_config.get('timeframe', 'M15')
             except Exception:
                 pass
@@ -341,7 +358,8 @@ def get_config():
             'take_profit_pips': config.get('take_profit_pips'),
             'max_open_positions': config.get('max_open_positions'),
             'check_interval_seconds': config.get('check_interval_seconds'),
-            'symbol': symbol,  # Use actual config value
+            'symbol': symbol,  # Primary symbol (for backward compatibility)
+            'symbols': symbols,  # All symbols being monitored
             'timeframe': timeframe  # Use actual config value
         }
         
