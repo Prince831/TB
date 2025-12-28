@@ -91,11 +91,13 @@ class TradingBot:
         if symbols_config and isinstance(symbols_config, list) and len(symbols_config) > 0:
             self.symbols = symbols_config
             self.symbol = self.symbols[0]  # Keep for backward compatibility
+            self.logger.info(f"✓ Loaded {len(self.symbols)} symbol(s) from config: {', '.join(self.symbols)}")
         else:
             # Single symbol mode (backward compatible)
             single_symbol = self.broker_config.get('symbol', 'EURUSD')
             self.symbols = [single_symbol]
             self.symbol = single_symbol
+            self.logger.info(f"✓ Using single symbol mode: {self.symbol}")
         self.timeframe = self.broker_config.get('timeframe', 'M15')
         # Get check interval from config, default to 60 seconds
         self.check_interval = self.rules_config.get('check_interval_seconds', 60)
