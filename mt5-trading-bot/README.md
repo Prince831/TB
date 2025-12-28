@@ -7,7 +7,6 @@ A professional algorithmic trading bot for MetaTrader 5 that connects to your br
 - ✅ **MT5 Integration**: Direct connection to MetaTrader 5 terminal
 - ✅ **Risk Management**: Automatic position sizing, stop loss, and take profit calculation
 - ✅ **Rule Engine**: Configurable trading rules (technical indicators, risk limits, time-based)
-- ✅ **Multiple Strategies**: Support for various trading strategies
 - ✅ **Real-time Monitoring**: Live account and position monitoring
 - ✅ **Comprehensive Logging**: Detailed logs for all trading activities
 - ✅ **Safety Features**: Daily loss limits, maximum positions, margin checks
@@ -278,9 +277,6 @@ mt5-trading-bot/
 │   │   └── rule_engine.py      # Rule evaluation
 │   ├── execution/
 │   │   └── order_manager.py    # Order execution
-│   ├── strategies/
-│   │   ├── base_strategy.py    # Base strategy class
-│   │   └── example_strategy.py # Example strategy
 │   └── utils/
 │       ├── env_config.py       # Environment variable handling
 │       └── logger.py           # Logging utilities
@@ -353,16 +349,6 @@ Logs include:
 2025-01-20 10:30:03 - TradingBot - INFO - ✅ Buy order executed successfully
 2025-01-20 10:30:03 - TradingBot - DEBUG - Trade logged to database: ticket 12345
 ```
-
-## Adding Custom Strategies
-
-1. Create a new strategy class inheriting from `BaseStrategy`
-2. Implement required methods:
-   - `generate_signal()`
-   - `calculate_entry_price()`
-   - `calculate_stop_loss()`
-   - `calculate_take_profit()`
-3. Add strategy to rule engine configuration
 
 ## Troubleshooting
 
@@ -451,10 +437,9 @@ For issues or questions:
 1. ✅ Test on demo account
 2. ✅ Adjust risk parameters
 3. ✅ Customize trading rules
-4. ✅ Add your own strategies
-5. ✅ Monitor performance using dashboard
-6. ✅ Review database for trade history
-7. ⚠️ Only use on live account after thorough testing
+4. ✅ Monitor performance using dashboard
+5. ✅ Review database for trade history
+6. ⚠️ Only use on live account after thorough testing
 
 ---
 

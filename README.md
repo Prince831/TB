@@ -21,7 +21,6 @@ Broker-Monitor/
 │   ├── config/               # Configuration files
 │   ├── main.py               # Bot entry point
 │   └── README.md             # Complete documentation
-├── CRITICAL_FILES_AND_SYSTEMS.md  # Architecture reference
 └── README.md                 # This file
 ```
 
@@ -37,7 +36,6 @@ Broker-Monitor/
 ## Documentation
 
 - **Main Documentation**: [mt5-trading-bot/README.md](mt5-trading-bot/README.md) - Complete guide with all features, setup, and usage
-- **Architecture Reference**: [CRITICAL_FILES_AND_SYSTEMS.md](CRITICAL_FILES_AND_SYSTEMS.md) - Critical files and system dependencies
 
 ## License
 
