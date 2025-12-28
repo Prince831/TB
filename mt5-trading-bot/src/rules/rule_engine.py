@@ -142,6 +142,8 @@ class RuleEngine:
                         }
         
         # Simple Price vs Moving Average (EASIEST RULE FOR TESTING)
+        # SIMPLIFIED: Triggers when price is above/below MA (not just on crossovers)
+        # This makes it much easier to test - will trigger immediately if price is above/below MA
         elif rule_name == 'Simple_Price_MA':
             ma_period = params.get('ma_period', 20)
             ma_col = f'SMA_{ma_period}' if f'SMA_{ma_period}' in market_data.columns else 'SMA_20'
@@ -151,22 +153,19 @@ class RuleEngine:
                 ma_value = latest[ma_col]
                 
                 if pd.notna(ma_value):
-                    prev_price = prev['close']
-                    prev_ma = prev[ma_col] if pd.notna(prev[ma_col]) else ma_value
-                    
-                    # Buy signal: Price crosses above MA
-                    if price > ma_value and prev_price <= prev_ma:
+                    # SIMPLIFIED VERSION: Just check if price is above or below MA
+                    # This triggers more easily for testing (not just on crossovers)
+                    if price > ma_value:
                         return {
                             'triggered': True,
                             'action': 'buy',
-                            'reason': f'Simple MA: Price ({price:.2f}) crossed above SMA_{ma_period} ({ma_value:.2f})'
+                            'reason': f'Simple MA: Price ({price:.2f}) is above SMA_{ma_period} ({ma_value:.2f})'
                         }
-                    # Sell signal: Price crosses below MA
-                    elif price < ma_value and prev_price >= prev_ma:
+                    elif price < ma_value:
                         return {
                             'triggered': True,
                             'action': 'sell',
-                            'reason': f'Simple MA: Price ({price:.2f}) crossed below SMA_{ma_period} ({ma_value:.2f})'
+                            'reason': f'Simple MA: Price ({price:.2f}) is below SMA_{ma_period} ({ma_value:.2f})'
                         }
         
         return {'triggered': False, 'action': None, 'reason': 'Rule not triggered'}
