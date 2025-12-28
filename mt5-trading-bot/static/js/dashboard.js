@@ -240,6 +240,48 @@ async function updatePerformance() {
     }
 }
 
+// Update symbols badges display
+function updateSymbolsBadges(symbols) {
+    const badgesContainer = document.getElementById('symbolsBadges');
+    if (!badgesContainer) return;
+    
+    if (!symbols || symbols.length === 0) {
+        badgesContainer.innerHTML = '<div style="padding: 10px; color: #888;">No symbols configured</div>';
+        return;
+    }
+    
+    // Color coding for different symbols
+    const symbolColors = {
+        'XAUUSD': '#FFD700', // Gold
+        'BTCUSD': '#F7931A', // Bitcoin orange
+        'EURUSD': '#4A90E2', // Blue
+        'GBPUSD': '#7ED321', // Green
+        'USDJPY': '#BD10E0', // Purple
+    };
+    
+    badgesContainer.innerHTML = symbols.map(symbol => {
+        const color = symbolColors[symbol] || '#50E3C2';
+        return `
+            <div style="
+                background: linear-gradient(135deg, ${color}22, ${color}11);
+                border: 2px solid ${color};
+                color: ${color};
+                padding: 12px 20px;
+                border-radius: 8px;
+                font-weight: 600;
+                font-size: 1.1rem;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+            ">
+                <span style="font-size: 1.3rem;">●</span>
+                <span>${symbol}</span>
+            </div>
+        `;
+    }).join('');
+}
+
 // Update positions
 async function updatePositions() {
     const data = await fetchAPI('/positions');
