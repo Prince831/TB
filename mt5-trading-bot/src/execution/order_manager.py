@@ -17,6 +17,28 @@ class OrderManager:
         self.magic_number = magic_number  # Unique identifier for bot orders
         self.order_deviation = order_deviation  # Order deviation in points
     
+    def _get_filling_mode(self, symbol_info):
+        """Determine the appropriate filling mode for the symbol
+        
+        Returns the first supported filling mode, with preference:
+        1. FOK (Fill or Kill)
+        2. IOC (Immediate or Cancel)
+        3. RETURN (Return remaining)
+        """
+        filling_modes = [
+            mt5.ORDER_FILLING_FOK,      # Fill or Kill
+            mt5.ORDER_FILLING_IOC,      # Immediate or Cancel
+            mt5.ORDER_FILLING_RETURN,   # Return
+        ]
+        
+        # Check which filling modes are supported
+        for mode in filling_modes:
+            if symbol_info.filling_mode & mode:
+                return mode
+        
+        # If none are explicitly supported, try RETURN as fallback
+        return mt5.ORDER_FILLING_RETURN
+    
     def place_order(self, symbol: str, order_type: int, volume: float, 
                    price: Optional[float] = None, sl: Optional[float] = None, 
                    tp: Optional[float] = None, comment: str = "") -> Dict:

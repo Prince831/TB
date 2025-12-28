@@ -374,7 +374,9 @@ class TradingBot:
                 self.logger.info("Keyboard interrupt received")
                 break
             except Exception as e:
-                self.logger.error(f"Error in main loop: {e}", exc_info=True)
+                import traceback
+                self.logger.error(f"Error in main loop: {e}")
+                self.logger.error(traceback.format_exc())
                 time.sleep(self.check_interval)
         
         self.cleanup()
