@@ -19,12 +19,16 @@ class RiskManager:
     
     def calculate_position_size(self, account_balance: float, entry_price: float, 
                                stop_loss_price: float, symbol: str, 
-                               symbol_info: Optional[Dict] = None) -> float:
-        """Calculate position size based on risk percentage"""
+                               symbol_info: Optional[Dict] = None,
+                               account_currency: Optional[str] = None) -> float:
+        """Calculate position size based on risk percentage
+        
+        This method properly handles different instrument types and account currencies.
+        """
         if symbol_info is None:
             return 0.0
         
-        # Calculate risk amount
+        # Calculate risk amount in account currency
         risk_amount = account_balance * self.max_risk_per_trade
         
         # Calculate price difference
@@ -36,6 +40,7 @@ class RiskManager:
         # Get symbol properties
         point = symbol_info.get('point', 0.0001)
         tick_value = symbol_info.get('trade_tick_value', 1.0)
+        tick_size = symbol_info.get('trade_tick_size', point)
         contract_size = symbol_info.get('trade_contract_size', 100000)
         volume_step = symbol_info.get('volume_step', 0.01)
         volume_min = symbol_info.get('volume_min', 0.01)
@@ -43,32 +48,57 @@ class RiskManager:
         
         # Calculate lot size
         # For forex: lot_size = risk_amount / (price_diff / point * tick_value)
-        # For other instruments, adjust formula accordingly
-        if tick_value > 0:
-            lot_size = risk_amount / (price_diff / point * tick_value)
+        # For CFDs and other instruments: use contract_size and tick_value
+        # tick_value is in deposit currency per lot per tick
+        
+        if tick_value > 0 and tick_size > 0:
+            # Standard calculation: risk_amount / (price_diff_in_ticks * tick_value_per_lot)
+            price_diff_in_ticks = price_diff / tick_size
+            tick_value_per_lot = tick_value
+            lot_size = risk_amount / (price_diff_in_ticks * tick_value_per_lot)
         else:
-            # Fallback calculation
+            # Fallback calculation using contract_size
+            # This is a simplified calculation and may not be accurate for all instruments
             lot_size = risk_amount / (price_diff * contract_size)
         
         # Normalize to allowed lot sizes
-        lot_size = round(lot_size / volume_step) * volume_step
+        if volume_step > 0:
+            lot_size = round(lot_size / volume_step) * volume_step
+        else:
+            lot_size = round(lot_size, 2)
         
-        # Apply limits
+        # Apply volume limits
         lot_size = max(volume_min, min(lot_size, volume_max))
         
-        # Apply maximum position size limit
-        max_lots_by_balance = (account_balance * self.max_position_size) / (entry_price * contract_size)
-        lot_size = min(lot_size, max_lots_by_balance)
+        # Apply maximum position size limit (by account balance percentage)
+        # Convert lot size to monetary value and check against max_position_size
+        if contract_size > 0 and entry_price > 0:
+            position_value = lot_size * contract_size * entry_price
+            max_position_value = account_balance * self.max_position_size
+            if position_value > max_position_value:
+                # Reduce lot size to fit within max position size limit
+                lot_size = (max_position_value / (contract_size * entry_price))
+                # Renormalize
+                if volume_step > 0:
+                    lot_size = round(lot_size / volume_step) * volume_step
+                lot_size = max(volume_min, min(lot_size, volume_max))
         
         return round(lot_size, 2)
     
     def calculate_stop_loss(self, entry_price: float, is_buy: bool, 
-                           pips: Optional[int] = None) -> float:
-        """Calculate stop loss price"""
+                           pips: Optional[int] = None, 
+                           symbol_info: Optional[Dict] = None) -> float:
+        """Calculate stop loss price using symbol-specific point value"""
         if pips is None:
             pips = self.stop_loss_pips
         
-        point = 0.0001  # Standard for most forex pairs
+        # Use actual symbol point value instead of hardcoded 0.0001
+        if symbol_info and 'point' in symbol_info:
+            point = symbol_info['point']
+        else:
+            # Fallback to standard forex point if symbol_info not provided
+            point = 0.0001
+        
         stop_loss_distance = pips * point
         
         if is_buy:
@@ -77,12 +107,19 @@ class RiskManager:
             return entry_price + stop_loss_distance
     
     def calculate_take_profit(self, entry_price: float, is_buy: bool, 
-                            pips: Optional[int] = None) -> float:
-        """Calculate take profit price"""
+                            pips: Optional[int] = None,
+                            symbol_info: Optional[Dict] = None) -> float:
+        """Calculate take profit price using symbol-specific point value"""
         if pips is None:
             pips = self.take_profit_pips
         
-        point = 0.0001  # Standard for most forex pairs
+        # Use actual symbol point value instead of hardcoded 0.0001
+        if symbol_info and 'point' in symbol_info:
+            point = symbol_info['point']
+        else:
+            # Fallback to standard forex point if symbol_info not provided
+            point = 0.0001
+        
         take_profit_distance = pips * point
         
         if is_buy:
@@ -101,7 +138,7 @@ class RiskManager:
         daily_loss_pct = abs(daily_profit) / account_balance if daily_profit < 0 else 0
         
         if daily_loss_pct >= self.max_daily_loss:
-            print(f"⚠ Daily loss limit reached: {daily_loss_pct:.2%} >= {self.max_daily_loss:.2%}")
+            # Note: RiskManager doesn't have logger, this should be logged by caller
             return False
         
         return True
@@ -114,7 +151,7 @@ class RiskManager:
             positions = current_positions
         
         if len(positions) >= self.max_open_positions:
-            print(f"⚠ Maximum positions reached: {len(positions)} >= {self.max_open_positions}")
+            # Note: RiskManager doesn't have logger, this should be logged by caller
             return False
         
         return True

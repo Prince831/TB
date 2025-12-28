@@ -10,10 +10,12 @@ from datetime import datetime
 class OrderManager:
     """Manages order execution and position management"""
     
-    def __init__(self, connector, risk_manager):
+    def __init__(self, connector, risk_manager, magic_number: int = 234000, 
+                 order_deviation: int = 20):
         self.connector = connector
         self.risk_manager = risk_manager
-        self.magic_number = 234000  # Unique identifier for bot orders
+        self.magic_number = magic_number  # Unique identifier for bot orders
+        self.order_deviation = order_deviation  # Order deviation in points
     
     def place_order(self, symbol: str, order_type: int, volume: float, 
                    price: Optional[float] = None, sl: Optional[float] = None, 
@@ -46,7 +48,7 @@ class OrderManager:
             "price": price,
             "sl": sl if sl else 0,
             "tp": tp if tp else 0,
-            "deviation": 20,
+            "deviation": self.order_deviation,
             "magic": self.magic_number,
             "comment": comment,
             "type_time": mt5.ORDER_TIME_GTC,
@@ -136,7 +138,7 @@ class OrderManager:
             "type": order_type,
             "position": ticket,
             "price": price,
-            "deviation": 20,
+            "deviation": self.order_deviation,
             "magic": self.magic_number,
             "comment": "Bot Close Position",
             "type_time": mt5.ORDER_TIME_GTC,

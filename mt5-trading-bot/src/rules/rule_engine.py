@@ -186,23 +186,34 @@ class RuleEngine:
     
     def evaluate_rules(self, market_data: pd.DataFrame, account_info: Dict, 
                        current_positions: List) -> Dict:
-        """Evaluate all trading rules and generate signals"""
+        """Evaluate all trading rules and generate signals
+        
+        Now supports multiple simultaneous rules. Rules are evaluated in order,
+        and all triggered rules contribute to the final signal. Priority:
+        1. close_all (highest priority - overrides everything)
+        2. hold (blocks trading)
+        3. buy/sell signals (can combine if multiple rules trigger)
+        """
         signals = {
             'buy': False,
             'sell': False,
             'close_all': False,
             'hold': False,
             'reason': '',
-            'rule_triggered': None
+            'reasons': [],  # Track all triggered rules
+            'rules_triggered': []  # List of all triggered rule names
         }
         
         # Check trading hours first
         if not self.check_trading_hours():
             signals['hold'] = True
             signals['reason'] = 'Outside trading hours'
+            signals['reasons'].append('Outside trading hours')
             return signals
         
-        # Evaluate each rule in order
+        # Evaluate each rule and collect all triggers
+        triggered_rules = []
+        
         for rule in self.rules:
             if not rule.get('enabled', True):
                 continue
@@ -219,18 +230,57 @@ class RuleEngine:
             
             if result and result.get('triggered', False):
                 action = result.get('action')
-                if action == 'buy':
-                    signals['buy'] = True
-                elif action == 'sell':
-                    signals['sell'] = True
-                elif action == 'close_all':
-                    signals['close_all'] = True
-                elif action == 'hold':
-                    signals['hold'] = True
+                reason = result.get('reason', '')
+                rule_name = rule.get('name', 'Unknown')
                 
-                signals['reason'] = result.get('reason', '')
-                signals['rule_triggered'] = rule.get('name', '')
-                break  # First rule that triggers
+                triggered_rules.append({
+                    'name': rule_name,
+                    'action': action,
+                    'reason': reason
+                })
+        
+        # Process triggered rules - apply priority logic
+        for triggered in triggered_rules:
+            action = triggered['action']
+            reason = triggered['reason']
+            rule_name = triggered['name']
+            
+            signals['rules_triggered'].append(rule_name)
+            signals['reasons'].append(f"{rule_name}: {reason}")
+            
+            # Priority 1: close_all overrides everything
+            if action == 'close_all':
+                signals['close_all'] = True
+                signals['reason'] = reason
+                signals['buy'] = False
+                signals['sell'] = False
+                signals['hold'] = False
+                # Don't break - continue to collect all close_all reasons
+                continue
+            
+            # Priority 2: hold blocks trading but doesn't override close_all
+            if action == 'hold' and not signals['close_all']:
+                signals['hold'] = True
+                if not signals['reason']:
+                    signals['reason'] = reason
+                # Continue to check for other signals
+            
+            # Priority 3: buy/sell signals (can combine)
+            if action == 'buy' and not signals['close_all'] and not signals['hold']:
+                signals['buy'] = True
+                if not signals['reason']:
+                    signals['reason'] = reason
+            
+            if action == 'sell' and not signals['close_all'] and not signals['hold']:
+                signals['sell'] = True
+                if not signals['reason'] and not signals['buy']:
+                    signals['reason'] = reason
+        
+        # Build combined reason string if multiple rules triggered
+        if len(signals['rules_triggered']) > 1 and not signals['close_all']:
+            signals['reason'] = '; '.join(signals['reasons'])
+        elif not signals['reason'] and signals['rules_triggered']:
+            signals['reason'] = signals['reasons'][0] if signals['reasons'] else ''
         
         return signals
 

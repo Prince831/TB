@@ -8,9 +8,12 @@ import json
 import signal
 from datetime import datetime
 from pathlib import Path
+from typing import Optional, Dict, Any, List
+import pandas as pd
 
-# Add src to path
-sys.path.insert(0, str(Path(__file__).parent / 'src'))
+# Add src to path (using absolute path from script location)
+base_dir = Path(__file__).parent
+sys.path.insert(0, str(base_dir / 'src'))
 
 import MetaTrader5 as mt5
 from connection.mt5_connector import MT5Connector
@@ -24,42 +27,89 @@ from utils.logger import TradingLogger
 class TradingBot:
     """Main trading bot class"""
     
-    def __init__(self, broker_config_path: str = 'config/broker_config.json',
-                 rules_config_path: str = 'config/trading_rules.json'):
+    def __init__(self, broker_config_path: Optional[str] = None,
+                 rules_config_path: Optional[str] = None):
         self.logger = TradingLogger("TradingBot")
         self.running = False
+        self.base_dir = Path(__file__).parent
         
-        # Load configurations
+        # Resolve config paths relative to script directory
+        if broker_config_path is None:
+            broker_config_path = self.base_dir / 'config' / 'broker_config.json'
+        else:
+            broker_config_path = Path(broker_config_path)
+            if not broker_config_path.is_absolute():
+                broker_config_path = self.base_dir / broker_config_path
+        
+        if rules_config_path is None:
+            rules_config_path = self.base_dir / 'config' / 'trading_rules.json'
+        else:
+            rules_config_path = Path(rules_config_path)
+            if not rules_config_path.is_absolute():
+                rules_config_path = self.base_dir / rules_config_path
+        
+        # Load configurations with validation
         self.broker_config = self.load_config(broker_config_path)
         self.rules_config = self.load_config(rules_config_path)
         
-        # Initialize components
-        self.connector = MT5Connector(broker_config_path)
+        # Validate configurations
+        if not self.broker_config:
+            raise ValueError(f"Failed to load broker configuration from {broker_config_path}")
+        if not self.rules_config:
+            raise ValueError(f"Failed to load trading rules configuration from {rules_config_path}")
+        
+        # Initialize components with configurable parameters
+        connection_check_interval = self.rules_config.get('connection_check_interval_seconds', 30)
+        reconnect_max_attempts = self.rules_config.get('reconnect_max_attempts', 3)
+        self.connector = MT5Connector(
+            str(broker_config_path), 
+            self.logger,
+            connection_check_interval=connection_check_interval,
+            reconnect_max_attempts=reconnect_max_attempts
+        )
         self.market_data = MarketData(self.connector)
         self.risk_manager = RiskManager(self.rules_config)
         self.rule_engine = RuleEngine(self.rules_config)
-        self.order_manager = OrderManager(self.connector, self.risk_manager)
+        # Get order manager configuration from rules config
+        magic_number = self.rules_config.get('magic_number', 234000)
+        order_deviation = self.rules_config.get('order_deviation_points', 20)
+        self.order_manager = OrderManager(
+            self.connector, 
+            self.risk_manager,
+            magic_number=magic_number,
+            order_deviation=order_deviation
+        )
         
         # Trading parameters
         self.symbol = self.broker_config.get('symbol', 'EURUSD')
         self.timeframe = self.broker_config.get('timeframe', 'M15')
-        self.check_interval = 60  # Check every 60 seconds
+        # Get check interval from config, default to 60 seconds
+        self.check_interval = self.rules_config.get('check_interval_seconds', 60)
         
         # Setup signal handlers for graceful shutdown
         signal.signal(signal.SIGINT, self.signal_handler)
         signal.signal(signal.SIGTERM, self.signal_handler)
     
-    def load_config(self, config_path: str) -> dict:
-        """Load configuration from JSON file"""
+    def load_config(self, config_path: Path) -> Dict[str, Any]:
+        """Load configuration from JSON file with validation"""
         try:
+            config_path = Path(config_path)
+            if not config_path.exists():
+                raise FileNotFoundError(f"Config file not found: {config_path}")
+            
             with open(config_path, 'r') as f:
-                return json.load(f)
-        except FileNotFoundError:
-            self.logger.error(f"Config file not found: {config_path}")
-            return {}
+                config = json.load(f)
+            
+            if not isinstance(config, dict):
+                raise ValueError(f"Config file {config_path} must contain a JSON object")
+            
+            return config
+        except FileNotFoundError as e:
+            self.logger.error(str(e))
+            raise
         except json.JSONDecodeError as e:
             self.logger.error(f"Invalid JSON in {config_path}: {e}")
-            return {}
+            raise
     
     def signal_handler(self, signum, frame):
         """Handle shutdown signals"""
@@ -171,14 +221,25 @@ class TradingBot:
         
         self.cleanup()
     
-    def handle_buy_signal(self, df, account_info, positions):
-        """Handle buy signal"""
-        self.logger.info("🟢 BUY SIGNAL DETECTED")
+    def handle_trade_signal(self, is_buy: bool, df, account_info: Dict[str, Any], 
+                           positions: List[Dict[str, Any]]) -> None:
+        """Handle buy or sell signal (refactored to eliminate duplicate code)
         
-        # Check if we already have a buy position
-        buy_positions = [p for p in positions if p.get('type') == mt5.POSITION_TYPE_BUY]
-        if buy_positions:
-            self.logger.info("Already have buy position. Skipping.")
+        Args:
+            is_buy: True for buy signal, False for sell signal
+            df: Market data DataFrame
+            account_info: Account information dictionary
+            positions: List of current positions
+        """
+        signal_type = "BUY" if is_buy else "SELL"
+        signal_emoji = "🟢" if is_buy else "🔴"
+        self.logger.info(f"{signal_emoji} {signal_type} SIGNAL DETECTED")
+        
+        # Check if we already have a position of this type
+        position_type = mt5.POSITION_TYPE_BUY if is_buy else mt5.POSITION_TYPE_SELL
+        existing_positions = [p for p in positions if p.get('type') == position_type]
+        if existing_positions:
+            self.logger.info(f"Already have {signal_type.lower()} position. Skipping.")
             return
         
         # Get current price
@@ -187,20 +248,30 @@ class TradingBot:
             self.logger.error("Failed to get current price")
             return
         
-        entry_price = current_price_data['ask']
+        # Use ask for buy, bid for sell
+        entry_price = current_price_data['ask'] if is_buy else current_price_data['bid']
         symbol_info = self.connector.get_symbol_info(self.symbol)
         
-        # Calculate stop loss and take profit
-        stop_loss = self.risk_manager.calculate_stop_loss(entry_price, is_buy=True)
-        take_profit = self.risk_manager.calculate_take_profit(entry_price, is_buy=True)
+        if not symbol_info:
+            self.logger.error("Failed to get symbol information")
+            return
         
-        # Calculate position size
+        # Calculate stop loss and take profit (pass symbol_info for correct point value)
+        stop_loss = self.risk_manager.calculate_stop_loss(
+            entry_price, is_buy=is_buy, symbol_info=symbol_info
+        )
+        take_profit = self.risk_manager.calculate_take_profit(
+            entry_price, is_buy=is_buy, symbol_info=symbol_info
+        )
+        
+        # Calculate position size (pass account_currency for proper calculation)
         lot_size = self.risk_manager.calculate_position_size(
             account_info['balance'],
             entry_price,
             stop_loss,
             self.symbol,
-            symbol_info
+            symbol_info,
+            account_info.get('currency')
         )
         
         if lot_size <= 0:
@@ -212,74 +283,36 @@ class TradingBot:
         self.logger.info(f"Take Profit: {take_profit}")
         self.logger.info(f"Lot Size: {lot_size}")
         
-        # Place buy order
-        result = self.order_manager.place_buy_order(
-            symbol=self.symbol,
-            volume=lot_size,
-            sl=stop_loss,
-            tp=take_profit,
-            comment="Bot Buy Signal"
-        )
+        # Place order
+        if is_buy:
+            result = self.order_manager.place_buy_order(
+                symbol=self.symbol,
+                volume=lot_size,
+                sl=stop_loss,
+                tp=take_profit,
+                comment="Bot Buy Signal"
+            )
+        else:
+            result = self.order_manager.place_sell_order(
+                symbol=self.symbol,
+                volume=lot_size,
+                sl=stop_loss,
+                tp=take_profit,
+                comment="Bot Sell Signal"
+            )
         
         if result['success']:
-            self.logger.info(f"✅ Buy order executed successfully. Order: {result.get('order')}")
+            self.logger.info(f"✅ {signal_type} order executed successfully. Order: {result.get('order')}")
         else:
-            self.logger.error(f"❌ Buy order failed: {result.get('error')}")
+            self.logger.error(f"❌ {signal_type} order failed: {result.get('error')}")
+    
+    def handle_buy_signal(self, df, account_info, positions):
+        """Handle buy signal (wrapper for backward compatibility)"""
+        self.handle_trade_signal(is_buy=True, df=df, account_info=account_info, positions=positions)
     
     def handle_sell_signal(self, df, account_info, positions):
-        """Handle sell signal"""
-        self.logger.info("🔴 SELL SIGNAL DETECTED")
-        
-        # Check if we already have a sell position
-        sell_positions = [p for p in positions if p.get('type') == mt5.POSITION_TYPE_SELL]
-        if sell_positions:
-            self.logger.info("Already have sell position. Skipping.")
-            return
-        
-        # Get current price
-        current_price_data = self.market_data.get_current_price(self.symbol)
-        if not current_price_data:
-            self.logger.error("Failed to get current price")
-            return
-        
-        entry_price = current_price_data['bid']
-        symbol_info = self.connector.get_symbol_info(self.symbol)
-        
-        # Calculate stop loss and take profit
-        stop_loss = self.risk_manager.calculate_stop_loss(entry_price, is_buy=False)
-        take_profit = self.risk_manager.calculate_take_profit(entry_price, is_buy=False)
-        
-        # Calculate position size
-        lot_size = self.risk_manager.calculate_position_size(
-            account_info['balance'],
-            entry_price,
-            stop_loss,
-            self.symbol,
-            symbol_info
-        )
-        
-        if lot_size <= 0:
-            self.logger.warning("Calculated lot size is 0 or negative. Skipping trade.")
-            return
-        
-        self.logger.info(f"Entry Price: {entry_price}")
-        self.logger.info(f"Stop Loss: {stop_loss}")
-        self.logger.info(f"Take Profit: {take_profit}")
-        self.logger.info(f"Lot Size: {lot_size}")
-        
-        # Place sell order
-        result = self.order_manager.place_sell_order(
-            symbol=self.symbol,
-            volume=lot_size,
-            sl=stop_loss,
-            tp=take_profit,
-            comment="Bot Sell Signal"
-        )
-        
-        if result['success']:
-            self.logger.info(f"✅ Sell order executed successfully. Order: {result.get('order')}")
-        else:
-            self.logger.error(f"❌ Sell order failed: {result.get('error')}")
+        """Handle sell signal (wrapper for backward compatibility)"""
+        self.handle_trade_signal(is_buy=False, df=df, account_info=account_info, positions=positions)
     
     def handle_close_all_signal(self):
         """Handle close all positions signal"""

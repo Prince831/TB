@@ -5,6 +5,11 @@
   "stop_loss_pips": 50,
   "take_profit_pips": 100,
   "max_open_positions": 3,
+  "check_interval_seconds": 60,
+  "connection_check_interval_seconds": 30,
+  "reconnect_max_attempts": 3,
+  "magic_number": 234000,
+  "order_deviation_points": 20,
   "trading_hours": {
     "enabled": false,
     "start_hour": 8,
