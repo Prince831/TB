@@ -227,8 +227,20 @@ def get_performance():
         # Convert daily metrics to JSON-serializable format
         daily_list = []
         for metric in daily_metrics:
+            # Handle date conversion (SQLite returns dates as strings)
+            date_value = metric.get('date')
+            if date_value:
+                if isinstance(date_value, str):
+                    # Already a string from SQLite
+                    date_str = date_value
+                else:
+                    # Date object, convert to string
+                    date_str = date_value.isoformat() if hasattr(date_value, 'isoformat') else str(date_value)
+            else:
+                date_str = None
+            
             daily_list.append({
-                'date': metric.get('date').isoformat() if metric.get('date') else None,
+                'date': date_str,
                 'starting_balance': metric.get('starting_balance'),
                 'ending_balance': metric.get('ending_balance'),
                 'total_trades': metric.get('total_trades'),
@@ -248,6 +260,9 @@ def get_performance():
             'timestamp': datetime.now().isoformat()
         }), 200
     except Exception as e:
+        import traceback
+        error_trace = traceback.format_exc()
+        print(f"Error in get_performance endpoint: {error_trace}")
         return jsonify({'error': str(e)}), 500
 
 

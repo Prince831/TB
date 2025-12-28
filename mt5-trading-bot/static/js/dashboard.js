@@ -182,7 +182,22 @@ async function stopBot() {
 // Update performance metrics
 async function updatePerformance() {
     const data = await fetchAPI('/performance');
-    if (!data || !data.statistics) return;
+    if (!data) {
+        console.warn('Failed to fetch performance data');
+        return;
+    }
+    if (!data.statistics) {
+        // Initialize empty statistics if not available
+        data.statistics = {
+            total_profit: 0,
+            win_rate: 0,
+            total_trades: 0,
+            winning_trades: 0,
+            losing_trades: 0,
+            profit_factor: 0,
+            max_drawdown_pct: 0
+        };
+    }
 
     const stats = data.statistics;
 
@@ -270,10 +285,20 @@ async function updateTrades() {
 function updateDailyChart(dailyMetrics) {
     const ctx = document.getElementById('dailyChart');
     if (!ctx) return;
+    
+    if (!dailyMetrics || dailyMetrics.length === 0) {
+        return;
+    }
 
     const labels = dailyMetrics.map(m => {
-        const date = new Date(m.date);
-        return date.toLocaleDateString();
+        if (!m.date) return 'Unknown';
+        try {
+            // Handle both string dates and ISO format
+            const date = m.date instanceof Date ? m.date : new Date(m.date);
+            return date.toLocaleDateString();
+        } catch (e) {
+            return m.date; // Return as-is if parsing fails
+        }
     }).reverse();
 
     const profitData = dailyMetrics.map(m => m.total_profit || 0).reverse();
