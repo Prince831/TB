@@ -103,6 +103,9 @@ async function updateStatus() {
         }
     }
     if (botTimeframe) botTimeframe.textContent = data.timeframe || '-';
+    
+    // Update symbols badges section
+    updateSymbolsBadges(data.symbols || [data.symbol || 'EURUSD']);
 
     if (accountBalance) {
         if (data.account_info) {
@@ -273,19 +276,31 @@ async function updateTrades() {
 
     const tbody = document.getElementById('tradesBody');
     if (data.trades && data.trades.length > 0) {
-        tbody.innerHTML = data.trades.map(trade => `
-            <tr>
-                <td>${trade.ticket}</td>
-                <td>${trade.symbol}</td>
-                <td>${trade.order_type}</td>
-                <td>${trade.volume}</td>
-                <td>${trade.entry_price.toFixed(5)}</td>
-                <td>${trade.exit_price ? trade.exit_price.toFixed(5) : '-'}</td>
-                <td class="${(trade.profit || 0) >= 0 ? 'positive' : 'negative'}">${formatCurrency(trade.profit || 0)}</td>
-                <td>${formatDate(trade.entry_time)}</td>
-                <td>${formatDate(trade.exit_time)}</td>
-            </tr>
-        `).join('');
+        // Color code symbols
+        const symbolColors = {
+            'XAUUSD': '#FFD700',
+            'BTCUSD': '#F7931A',
+            'EURUSD': '#4A90E2',
+            'GBPUSD': '#7ED321',
+            'USDJPY': '#BD10E0',
+        };
+        
+        tbody.innerHTML = data.trades.map(trade => {
+            const color = symbolColors[trade.symbol] || '#50E3C2';
+            return `
+                <tr>
+                    <td>${trade.ticket}</td>
+                    <td><strong style="color: ${color};">${trade.symbol}</strong></td>
+                    <td>${trade.order_type}</td>
+                    <td>${trade.volume}</td>
+                    <td>${trade.entry_price.toFixed(5)}</td>
+                    <td>${trade.exit_price ? trade.exit_price.toFixed(5) : '-'}</td>
+                    <td class="${(trade.profit || 0) >= 0 ? 'positive' : 'negative'}">${formatCurrency(trade.profit || 0)}</td>
+                    <td>${formatDate(trade.entry_time)}</td>
+                    <td>${formatDate(trade.exit_time)}</td>
+                </tr>
+            `;
+        }).join('');
     } else {
         tbody.innerHTML = '<tr><td colspan="9" class="no-data">No trades yet</td></tr>';
     }
