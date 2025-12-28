@@ -250,20 +250,52 @@ async function updatePositions() {
 
     const tbody = document.getElementById('positionsBody');
     if (data.positions && data.positions.length > 0) {
-        tbody.innerHTML = data.positions.map(pos => `
-            <tr>
-                <td>${pos.ticket}</td>
-                <td>${pos.symbol}</td>
-                <td>${pos.order_type}</td>
-                <td>${pos.volume}</td>
-                <td>${pos.entry_price.toFixed(5)}</td>
-                <td>${pos.current_price ? pos.current_price.toFixed(5) : '-'}</td>
-                <td class="${(pos.profit || 0) >= 0 ? 'positive' : 'negative'}">${formatCurrency(pos.profit || 0)}</td>
-                <td>${pos.stop_loss ? pos.stop_loss.toFixed(5) : '-'}</td>
-                <td>${pos.take_profit ? pos.take_profit.toFixed(5) : '-'}</td>
-                <td>${formatDate(pos.entry_time)}</td>
-            </tr>
-        `).join('');
+        // Group positions by symbol for better visibility
+        const symbolGroups = {};
+        data.positions.forEach(pos => {
+            if (!symbolGroups[pos.symbol]) {
+                symbolGroups[pos.symbol] = [];
+            }
+            symbolGroups[pos.symbol].push(pos);
+        });
+        
+        // Color code symbols
+        const symbolColors = {
+            'XAUUSD': '#FFD700',
+            'BTCUSD': '#F7931A',
+            'EURUSD': '#4A90E2',
+            'GBPUSD': '#7ED321',
+            'USDJPY': '#BD10E0',
+        };
+        
+        let html = '';
+        Object.keys(symbolGroups).sort().forEach(symbol => {
+            const positions = symbolGroups[symbol];
+            const color = symbolColors[symbol] || '#50E3C2';
+            
+            positions.forEach((pos, idx) => {
+                if (idx === 0 && positions.length > 1) {
+                    // Add a visual separator for first position in group
+                    html += `<tr style="background: ${color}08;"><td colspan="10" style="padding: 8px; font-weight: 600; color: ${color}; border-bottom: 2px solid ${color}33;">📊 ${symbol} (${positions.length} position${positions.length > 1 ? 's' : ''})</td></tr>`;
+                }
+                html += `
+                    <tr>
+                        <td>${pos.ticket}</td>
+                        <td><strong style="color: ${color};">${pos.symbol}</strong></td>
+                        <td>${pos.order_type}</td>
+                        <td>${pos.volume}</td>
+                        <td>${pos.entry_price.toFixed(5)}</td>
+                        <td>${pos.current_price ? pos.current_price.toFixed(5) : '-'}</td>
+                        <td class="${(pos.profit || 0) >= 0 ? 'positive' : 'negative'}">${formatCurrency(pos.profit || 0)}</td>
+                        <td>${pos.stop_loss ? pos.stop_loss.toFixed(5) : '-'}</td>
+                        <td>${pos.take_profit ? pos.take_profit.toFixed(5) : '-'}</td>
+                        <td>${formatDate(pos.entry_time)}</td>
+                    </tr>
+                `;
+            });
+        });
+        
+        tbody.innerHTML = html;
     } else {
         tbody.innerHTML = '<tr><td colspan="10" class="no-data">No open positions</td></tr>';
     }
