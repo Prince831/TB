@@ -256,6 +256,21 @@ def get_performance():
         # Get trade statistics
         stats = db.get_trade_statistics(symbol=symbol)
         
+        # Ensure stats values are JSON-serializable (handle None, convert floats)
+        if stats:
+            serializable_stats = {}
+            for key, value in stats.items():
+                if value is None:
+                    serializable_stats[key] = 0 if key in ['total_trades', 'winning_trades', 'losing_trades', 'breakeven_trades'] else None
+                elif isinstance(value, (int, float)):
+                    # Convert to float to ensure JSON serialization
+                    serializable_stats[key] = float(value) if value is not None else None
+                else:
+                    serializable_stats[key] = value
+            stats = serializable_stats
+        else:
+            stats = {}
+        
         # Get daily metrics
         start_date = datetime.now() - timedelta(days=days)
         daily_metrics = db.get_daily_metrics(start_date=start_date)
@@ -265,17 +280,17 @@ def get_performance():
         for metric in daily_metrics:
             daily_list.append({
                 'date': format_date_for_json(metric.get('date')),
-                'starting_balance': metric.get('starting_balance'),
-                'ending_balance': metric.get('ending_balance'),
-                'total_trades': metric.get('total_trades'),
-                'winning_trades': metric.get('winning_trades'),
-                'losing_trades': metric.get('losing_trades'),
-                'total_profit': metric.get('total_profit'),
-                'total_loss': metric.get('total_loss'),
-                'max_drawdown': metric.get('max_drawdown'),
-                'max_drawdown_pct': metric.get('max_drawdown_pct'),
-                'profit_factor': metric.get('profit_factor'),
-                'win_rate': metric.get('win_rate')
+                'starting_balance': float(metric.get('starting_balance')) if metric.get('starting_balance') is not None else None,
+                'ending_balance': float(metric.get('ending_balance')) if metric.get('ending_balance') is not None else None,
+                'total_trades': int(metric.get('total_trades')) if metric.get('total_trades') is not None else 0,
+                'winning_trades': int(metric.get('winning_trades')) if metric.get('winning_trades') is not None else 0,
+                'losing_trades': int(metric.get('losing_trades')) if metric.get('losing_trades') is not None else 0,
+                'total_profit': float(metric.get('total_profit')) if metric.get('total_profit') is not None else None,
+                'total_loss': float(metric.get('total_loss')) if metric.get('total_loss') is not None else None,
+                'max_drawdown': float(metric.get('max_drawdown')) if metric.get('max_drawdown') is not None else None,
+                'max_drawdown_pct': float(metric.get('max_drawdown_pct')) if metric.get('max_drawdown_pct') is not None else None,
+                'profit_factor': float(metric.get('profit_factor')) if metric.get('profit_factor') is not None else None,
+                'win_rate': float(metric.get('win_rate')) if metric.get('win_rate') is not None else None
             })
         
         return jsonify({
