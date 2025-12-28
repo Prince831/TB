@@ -258,12 +258,30 @@ class TradingBot:
             # Store daily starting balance for performance tracking
             self.daily_starting_balance = account_info['balance']
         
-        # Display symbol info for all symbols
+        # Validate and display symbol info for all symbols
         self.logger.info(f"Trading Symbols: {', '.join(self.symbols)}")
+        valid_symbols = []
         for symbol in self.symbols:
             symbol_info = self.connector.get_symbol_info(symbol)
             if symbol_info:
-                self.logger.info(f"  {symbol}: Bid: {symbol_info['bid']}, Ask: {symbol_info['ask']}")
+                self.logger.info(f"  ✓ {symbol}: Bid: {symbol_info['bid']}, Ask: {symbol_info['ask']}")
+                valid_symbols.append(symbol)
+            else:
+                self.logger.error(f"  ✗ {symbol}: NOT AVAILABLE in your broker")
+                self.logger.error(f"     → Symbol '{symbol}' not found or not enabled in MT5 Market Watch")
+                self.logger.error(f"     → Please check the symbol name or enable it in MT5 terminal")
+                self.logger.error(f"     → Bot will skip this symbol during trading")
+        
+        # Update symbols list to only include valid symbols
+        if len(valid_symbols) < len(self.symbols):
+            invalid_symbols = [s for s in self.symbols if s not in valid_symbols]
+            self.logger.warning(f"Removing invalid symbols: {', '.join(invalid_symbols)}")
+            self.symbols = valid_symbols
+            
+            if len(self.symbols) == 0:
+                raise ValueError("No valid symbols available! Please check your broker_config.json and MT5 Market Watch.")
+        
+        self.symbol = self.symbols[0] if self.symbols else None
         
         # Sync existing positions to database
         self._sync_positions_to_database()
@@ -318,7 +336,8 @@ class TradingBot:
                     # Get market data
                     df = self.market_data.get_rates(symbol, self.timeframe, 1000)
                     if df is None or df.empty:
-                        self.logger.warning(f"Failed to get market data for {symbol}. Skipping.")
+                        self.logger.warning(f"{symbol} - Failed to get market data. This symbol may not be available in your broker.")
+                        self.logger.warning(f"{symbol} - Skipping this iteration. Check MT5 Market Watch to enable the symbol.")
                         continue
                     
                     # Calculate indicators

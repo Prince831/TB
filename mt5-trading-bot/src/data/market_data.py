@@ -36,6 +36,23 @@ class MarketData:
         if not self.connector.is_connected():
             return None
         
+        # First check if symbol is available
+        symbol_info = mt5.symbol_info(symbol)
+        if symbol_info is None:
+            error = mt5.last_error()
+            error_msg = f"Symbol '{symbol}' not found in MT5"
+            if error[0] == -1:
+                error_msg += " (Symbol not available in your broker or not enabled in Market Watch)"
+            else:
+                error_msg += f". Error: {error}"
+            print(f"Failed to get rates for {symbol}. {error_msg}")
+            return None
+        
+        # Enable symbol in Market Watch if needed
+        if not symbol_info.visible:
+            if not mt5.symbol_select(symbol, True):
+                print(f"Warning: Failed to enable symbol '{symbol}' in Market Watch")
+        
         tf = self.get_timeframe(timeframe)
         
         if start_date:
@@ -44,7 +61,13 @@ class MarketData:
             rates = mt5.copy_rates_from_pos(symbol, tf, 0, count)
         
         if rates is None or len(rates) == 0:
-            print(f"Failed to get rates for {symbol}. Error: {mt5.last_error()}")
+            error = mt5.last_error()
+            error_msg = f"Failed to get rates for {symbol}"
+            if error[0] == -1:
+                error_msg += " (Symbol data not available - check Market Watch)"
+            else:
+                error_msg += f". Error: {error}"
+            print(error_msg)
             return None
         
         df = pd.DataFrame(rates)
