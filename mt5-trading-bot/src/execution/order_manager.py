@@ -142,6 +142,15 @@ class OrderManager:
         
         price = tick.bid if order_type == mt5.ORDER_TYPE_SELL else tick.ask
         
+        # Get appropriate filling mode for the symbol
+        symbol_info_obj = mt5.symbol_info(symbol)
+        if symbol_info_obj is None:
+            return {'success': False, 'error': f'Symbol {symbol} not found'}
+        
+        filling_mode = self._get_filling_mode(symbol_info_obj)
+        if filling_mode is None:
+            return {'success': False, 'error': f'No supported filling mode for {symbol}'}
+        
         request = {
             "action": mt5.TRADE_ACTION_DEAL,
             "symbol": symbol,
@@ -153,7 +162,7 @@ class OrderManager:
             "magic": self.magic_number,
             "comment": "Bot Close Position",
             "type_time": mt5.ORDER_TIME_GTC,
-            "type_filling": mt5.ORDER_FILLING_IOC,
+            "type_filling": filling_mode,
         }
         
         result = mt5.order_send(request)
