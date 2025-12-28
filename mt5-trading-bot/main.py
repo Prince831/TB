@@ -22,6 +22,7 @@ from rules.risk_manager import RiskManager
 from rules.rule_engine import RuleEngine
 from execution.order_manager import OrderManager
 from utils.logger import TradingLogger
+from database.trade_db import TradeDatabase
 
 
 class TradingBot:
@@ -80,11 +81,19 @@ class TradingBot:
             order_deviation=order_deviation
         )
         
+        # Initialize database for trade history
+        self.db = TradeDatabase()
+        self.logger.info("Database initialized for trade history tracking")
+        
         # Trading parameters
         self.symbol = self.broker_config.get('symbol', 'EURUSD')
         self.timeframe = self.broker_config.get('timeframe', 'M15')
         # Get check interval from config, default to 60 seconds
         self.check_interval = self.rules_config.get('check_interval_seconds', 60)
+        
+        # Track daily balance for performance metrics
+        self.daily_starting_balance = None
+        self.last_daily_metrics_update = None
         
         # Setup signal handlers for graceful shutdown
         signal.signal(signal.SIGINT, self.signal_handler)
@@ -116,6 +125,107 @@ class TradingBot:
         self.logger.info("Shutdown signal received. Stopping bot...")
         self.stop()
     
+    def _sync_positions_to_database(self):
+        """Sync current MT5 positions to database and detect closed positions"""
+        try:
+            positions = self.connector.get_positions(self.symbol)
+            active_ticket_ids = {pos.get('ticket') for pos in positions}
+            
+            # Get positions from database that should be active
+            db_positions = self.db.get_open_positions(symbol=self.symbol)
+            
+            # Update active positions
+            for pos in positions:
+                self.db.update_position({
+                    'ticket': pos.get('ticket'),
+                    'symbol': pos.get('symbol', self.symbol),
+                    'order_type': 'BUY' if pos.get('type') == mt5.POSITION_TYPE_BUY else 'SELL',
+                    'volume': pos.get('volume', 0),
+                    'entry_price': pos.get('price_open', 0),
+                    'current_price': pos.get('price_current', 0),
+                    'stop_loss': pos.get('sl', 0),
+                    'take_profit': pos.get('tp', 0),
+                    'profit': pos.get('profit', 0),
+                    'swap': pos.get('swap', 0),
+                    'entry_time': datetime.fromtimestamp(pos.get('time', 0)) if pos.get('time') else datetime.now(),
+                    'comment': pos.get('comment', ''),
+                    'magic_number': pos.get('magic', self.order_manager.magic_number)
+                })
+            
+            # Check for positions in database that are no longer active (closed by SL/TP)
+            for db_pos in db_positions:
+                ticket = db_pos.get('ticket')
+                if ticket not in active_ticket_ids:
+                    # Position was closed - update trade with exit info
+                    try:
+                        # Try to get deal history for this ticket
+                        deals = mt5.history_deals_get(ticket=ticket)
+                        if deals and len(deals) > 0:
+                            # Find the closing deal
+                            closing_deal = None
+                            for deal in reversed(deals):
+                                if deal.entry == mt5.DEAL_ENTRY_OUT:
+                                    closing_deal = deal
+                                    break
+                            
+                            if closing_deal:
+                                exit_price = closing_deal.price
+                                profit = closing_deal.profit
+                                self.db.update_trade_exit(
+                                    ticket=ticket,
+                                    exit_price=exit_price,
+                                    profit=profit,
+                                    exit_time=datetime.fromtimestamp(closing_deal.time)
+                                )
+                        # Remove from positions table
+                        self.db.delete_position(ticket)
+                        self.logger.info(f"Position {ticket} closed (SL/TP hit). Updated in database.")
+                    except Exception as e:
+                        self.logger.warning(f"Failed to update closed position {ticket}: {e}")
+        except Exception as e:
+            self.logger.warning(f"Failed to sync positions to database: {e}")
+    
+    def _update_daily_metrics(self, account_info: Dict[str, Any]):
+        """Update daily performance metrics in database"""
+        try:
+            today = datetime.now().date()
+            
+            # Only update once per day or every hour
+            if self.last_daily_metrics_update and \
+               (datetime.now() - self.last_daily_metrics_update).total_seconds() < 3600:
+                return
+            
+            # Get trade statistics for today
+            start_of_day = datetime.combine(today, datetime.min.time())
+            stats = self.db.get_trade_statistics(
+                symbol=self.symbol,
+                start_date=start_of_day
+            )
+            
+            starting_balance = self.daily_starting_balance or account_info.get('balance', 0)
+            ending_balance = account_info.get('balance', 0)
+            
+            # Update daily metrics
+            metrics = {
+                'total_trades': stats.get('total_trades', 0),
+                'winning_trades': stats.get('winning_trades', 0),
+                'losing_trades': stats.get('losing_trades', 0),
+                'total_profit': stats.get('total_profit', 0),
+                'win_rate': stats.get('win_rate', 0),
+                'profit_factor': stats.get('profit_factor', 0)
+            }
+            
+            self.db.update_daily_metrics(
+                date=datetime.combine(today, datetime.min.time()),
+                starting_balance=starting_balance,
+                ending_balance=ending_balance,
+                metrics=metrics
+            )
+            
+            self.last_daily_metrics_update = datetime.now()
+        except Exception as e:
+            self.logger.warning(f"Failed to update daily metrics: {e}")
+    
     def start(self):
         """Start the trading bot"""
         self.logger.info("=" * 60)
@@ -134,12 +244,17 @@ class TradingBot:
             self.logger.info(f"Balance: {account_info['balance']} {account_info['currency']}")
             self.logger.info(f"Server: {account_info['server']}")
             self.logger.info(f"Leverage: 1:{account_info['leverage']}")
+            # Store daily starting balance for performance tracking
+            self.daily_starting_balance = account_info['balance']
         
         # Display symbol info
         symbol_info = self.connector.get_symbol_info(self.symbol)
         if symbol_info:
             self.logger.info(f"Trading Symbol: {self.symbol}")
             self.logger.info(f"Current Bid: {symbol_info['bid']}, Ask: {symbol_info['ask']}")
+        
+        # Sync existing positions to database
+        self._sync_positions_to_database()
         
         self.running = True
         self.logger.info(f"Bot started. Monitoring {self.symbol} on {self.timeframe} timeframe")
@@ -168,6 +283,9 @@ class TradingBot:
                 # Get current positions
                 positions = self.connector.get_positions(self.symbol)
                 self.logger.info(f"Open positions: {len(positions)}")
+                
+                # Update positions in database
+                self._sync_positions_to_database()
                 
                 # Risk validation
                 risk_validation = self.risk_manager.validate_trade(
@@ -208,6 +326,9 @@ class TradingBot:
                 risk_summary = self.risk_manager.get_risk_summary(account_info, positions)
                 self.logger.info(f"Account Equity: {risk_summary['equity']:.2f}")
                 self.logger.info(f"Daily P&L: {risk_summary['profit']:.2f} ({risk_summary['profit_pct']:.2f}%)")
+                
+                # Update daily performance metrics (periodically)
+                self._update_daily_metrics(account_info)
                 
                 # Wait before next iteration
                 time.sleep(self.check_interval)
@@ -302,7 +423,48 @@ class TradingBot:
             )
         
         if result['success']:
-            self.logger.info(f"✅ {signal_type} order executed successfully. Order: {result.get('order')}")
+            order_ticket = result.get('order')
+            order_comment = result.get('comment', f"Bot {signal_type} Signal")
+            self.logger.info(f"✅ {signal_type} order executed successfully. Order: {order_ticket}")
+            
+            # Log trade to database
+            try:
+                # Get position details from MT5
+                positions_after = mt5.positions_get(ticket=order_ticket)
+                if positions_after and len(positions_after) > 0:
+                    pos = positions_after[0]
+                    # Log to trades table (as open trade, exit will be updated when closed)
+                    self.db.add_trade({
+                        'ticket': order_ticket,
+                        'symbol': self.symbol,
+                        'order_type': signal_type,
+                        'volume': lot_size,
+                        'entry_price': entry_price,
+                        'stop_loss': stop_loss,
+                        'take_profit': take_profit,
+                        'profit': 0,  # Will be updated when closed
+                        'entry_time': datetime.now(),
+                        'comment': order_comment,
+                        'magic_number': self.order_manager.magic_number
+                    })
+                    # Also track as open position
+                    self.db.update_position({
+                        'ticket': order_ticket,
+                        'symbol': self.symbol,
+                        'order_type': signal_type,
+                        'volume': lot_size,
+                        'entry_price': entry_price,
+                        'current_price': entry_price,
+                        'stop_loss': stop_loss,
+                        'take_profit': take_profit,
+                        'profit': 0,
+                        'entry_time': datetime.now(),
+                        'comment': order_comment,
+                        'magic_number': self.order_manager.magic_number
+                    })
+                    self.logger.debug(f"Trade logged to database: ticket {order_ticket}")
+            except Exception as e:
+                self.logger.warning(f"Failed to log trade to database: {e}")
         else:
             self.logger.error(f"❌ {signal_type} order failed: {result.get('error')}")
     
@@ -317,10 +479,43 @@ class TradingBot:
     def handle_close_all_signal(self):
         """Handle close all positions signal"""
         self.logger.warning("⚠️ CLOSE ALL SIGNAL DETECTED")
+        
+        # Get positions before closing to update database
+        positions_before = self.connector.get_positions(self.symbol)
+        
         result = self.order_manager.close_all_positions(self.symbol)
         
         if result['success']:
             self.logger.info(f"✅ Closed {result['closed']} position(s)")
+            
+            # Update database - mark trades as closed
+            try:
+                for pos in positions_before:
+                    ticket = pos.get('ticket')
+                    # Get final deal details from MT5
+                    deals = mt5.history_deals_get(ticket=ticket)
+                    if deals and len(deals) > 0:
+                        # Find the closing deal
+                        closing_deal = None
+                        for deal in reversed(deals):
+                            if deal.entry == mt5.DEAL_ENTRY_OUT:
+                                closing_deal = deal
+                                break
+                        
+                        if closing_deal:
+                            exit_price = closing_deal.price
+                            profit = closing_deal.profit
+                            # Update trade with exit info
+                            self.db.update_trade_exit(
+                                ticket=ticket,
+                                exit_price=exit_price,
+                                profit=profit,
+                                exit_time=datetime.fromtimestamp(closing_deal.time)
+                            )
+                        # Remove from positions table
+                        self.db.delete_position(ticket)
+            except Exception as e:
+                self.logger.warning(f"Failed to update database after closing positions: {e}")
         else:
             self.logger.error(f"❌ Failed to close positions: {result.get('errors', [])}")
     
@@ -331,6 +526,15 @@ class TradingBot:
     def cleanup(self):
         """Cleanup resources"""
         self.logger.info("Cleaning up...")
+        
+        # Final daily metrics update
+        try:
+            account_info = self.connector.get_account_info()
+            if account_info:
+                self._update_daily_metrics(account_info)
+        except Exception as e:
+            self.logger.warning(f"Failed to update final daily metrics: {e}")
+        
         self.connector.disconnect()
         self.logger.info("Bot stopped.")
 
@@ -343,4 +547,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

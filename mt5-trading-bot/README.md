@@ -13,6 +13,7 @@ A professional algorithmic trading bot for MetaTrader 5 that connects to your br
 - ✅ **Safety Features**: Daily loss limits, maximum positions, margin checks
 - ✅ **Web Dashboard**: Beautiful web interface for monitoring trades, positions, and performance
 - ✅ **Database**: SQLite database for trade history and performance tracking
+- ✅ **Environment Variables**: Secure credential management via environment variables
 
 ## Prerequisites
 
@@ -21,43 +22,40 @@ A professional algorithmic trading bot for MetaTrader 5 that connects to your br
 3. **MT5 Account**: Demo or live account with your broker
 4. **Broker API Access**: Ensure your broker allows automated trading
 
-## Installation
+## Quick Start
 
-1. **Clone or download this repository**
+### 1. Install Dependencies
 
-2. **Install Python dependencies**:
 ```bash
+cd mt5-trading-bot
 pip install -r requirements.txt
 ```
 
-3. **Configure your broker settings** (Choose one method):
+### 2. Configure Credentials
 
-   **Option A: Environment Variables (RECOMMENDED - Most Secure)**
-   ```bash
-   # Run the interactive setup script
-   python setup_credentials.py
-   
-   # Or manually create .env file from template
-   cp .env.example .env
-   # Edit .env with your actual credentials
-   ```
-   
-   **Option B: Config File**
-   - Edit `config/broker_config.json`
-   - Add your MT5 account login, password, and server
-   - Set your trading symbol and timeframe
-   
-   **Note**: Environment variables override config file values.
+**Option A: Environment Variables (RECOMMENDED - Most Secure)**
 
-4. **Configure trading rules**:
-   - Edit `config/trading_rules.json`
-   - Adjust risk parameters (max risk per trade, daily loss limit, etc.)
-   - Enable/disable trading rules
+Run the interactive setup script:
+```bash
+python setup_credentials.py
+```
 
-## Configuration
+Or manually create `.env` file:
+```bash
+cp env.example .env
+# Edit .env with your actual credentials
+```
 
-### Broker Configuration (`config/broker_config.json`)
+Required environment variables:
+```bash
+MT5_LOGIN=12345678
+MT5_PASSWORD=your_password_here
+MT5_SERVER=YourBroker-Demo
+```
 
+**Option B: Config File**
+
+Edit `config/broker_config.json`:
 ```json
 {
   "login": 12345678,
@@ -69,18 +67,15 @@ pip install -r requirements.txt
 }
 ```
 
-**Important Notes**:
-- Use a **demo account** for testing first
-- The `path` should point to your MT5 terminal executable
-- `server` must match exactly as shown in MT5 terminal
+**Note**: Environment variables override config file values.
 
-### Trading Rules Configuration (`config/trading_rules.json`)
+### 3. Configure Trading Rules
 
+Edit `config/trading_rules.json`:
 ```json
 {
   "max_risk_per_trade": 0.02,
   "max_daily_loss": 0.05,
-  "max_position_size": 0.1,
   "stop_loss_pips": 50,
   "take_profit_pips": 100,
   "max_open_positions": 3,
@@ -88,13 +83,30 @@ pip install -r requirements.txt
 }
 ```
 
-**Risk Parameters**:
-- `max_risk_per_trade`: Maximum risk per trade as percentage of account (0.02 = 2%)
-- `max_daily_loss`: Maximum daily loss before stopping (0.05 = 5%)
-- `max_position_size`: Maximum position size as percentage of account (0.1 = 10%)
-- `stop_loss_pips`: Default stop loss in pips
-- `take_profit_pips`: Default take profit in pips
-- `max_open_positions`: Maximum number of open positions
+### 4. Test Connection
+
+**IMPORTANT: Test your connection first!**
+
+```bash
+python test_connection.py
+```
+
+This will verify:
+- ✅ MT5 package is installed
+- ✅ MT5 terminal connection works
+- ✅ Your credentials are correct
+- ✅ Trading is enabled on your account
+- ✅ Symbol is available and tradeable
+
+**Fix any errors before proceeding!**
+
+### 5. Start the Bot
+
+```bash
+python main.py
+```
+
+Press `Ctrl+C` to gracefully stop the bot.
 
 ## Web Dashboard
 
@@ -117,38 +129,90 @@ Then open your browser to: **http://localhost:5000**
 - 🔍 **Bot Status**: Monitor bot and MT5 connection status
 - 📱 **Responsive Design**: Works on desktop and mobile
 
-See `DASHBOARD_README.md` for complete documentation.
+The dashboard updates automatically every 5 seconds and works even if the bot is not currently running.
 
-## Usage
+### API Endpoints
 
-### Verify Connection First
+All API endpoints are available at `/api/*`:
 
-**Before running the bot, test your MT5 connection:**
+- `GET /api/status` - Bot and MT5 connection status
+- `GET /api/trades` - Trade history (supports `limit`, `symbol` filters)
+- `GET /api/positions` - Current open positions
+- `GET /api/performance` - Performance statistics and daily metrics
+- `GET /api/config` - Bot configuration (safe, no sensitive data)
+- `GET /api/health` - Health check endpoint
 
+## Configuration
+
+### Broker Configuration
+
+**Using Environment Variables (Recommended)**:
 ```bash
-python test_connection.py
+# Required
+MT5_LOGIN=12345678
+MT5_PASSWORD=your_password_here
+MT5_SERVER=YourBroker-Demo
+
+# Optional (has defaults)
+MT5_PATH=C:\Program Files\MetaTrader 5\terminal64.exe
+MT5_SYMBOL=EURUSD
+MT5_TIMEFRAME=M15
+MT5_DB_PATH=./data/trading_bot.db
+MT5_LOG_LEVEL=INFO
+MT5_DEBUG=false
 ```
 
-This will:
-- ✅ Test MT5 package installation
-- ✅ Test MT5 terminal connection
-- ✅ Test account login
-- ✅ Display account information
-- ✅ Test symbol availability
-- ✅ Test market data retrieval
-- ✅ Verify all components work correctly
-
-**Fix any issues before running the main bot!**
-
-### Start the Bot
-
-```bash
-python main.py
+**Using Config File** (`config/broker_config.json`):
+```json
+{
+  "login": 12345678,
+  "password": "your_password",
+  "server": "YourBroker-Demo",
+  "symbol": "EURUSD",
+  "timeframe": "M15",
+  "path": "C:\\Program Files\\MetaTrader 5\\terminal64.exe"
+}
 ```
 
-### Stop the Bot
+**Important Notes**:
+- Use a **demo account** for testing first
+- The `path` should point to your MT5 terminal executable
+- `server` must match exactly as shown in MT5 terminal (case-sensitive)
+- Find server name in MT5: Tools → Options → Server
 
-Press `Ctrl+C` to gracefully stop the bot. It will close connections and save logs.
+### Trading Rules Configuration
+
+Edit `config/trading_rules.json`:
+
+```json
+{
+  "max_risk_per_trade": 0.02,
+  "max_daily_loss": 0.05,
+  "max_position_size": 0.1,
+  "stop_loss_pips": 50,
+  "take_profit_pips": 100,
+  "max_open_positions": 3,
+  "check_interval_seconds": 60,
+  "connection_check_interval_seconds": 30,
+  "reconnect_max_attempts": 3,
+  "magic_number": 234000,
+  "order_deviation_points": 20,
+  "trading_hours": {
+    "enabled": false,
+    "start_hour": 8,
+    "end_hour": 18
+  },
+  "rules": [...]
+}
+```
+
+**Risk Parameters**:
+- `max_risk_per_trade`: Maximum risk per trade as percentage of account (0.02 = 2%)
+- `max_daily_loss`: Maximum daily loss before stopping (0.05 = 5%)
+- `max_position_size`: Maximum position size as percentage of account (0.1 = 10%)
+- `stop_loss_pips`: Default stop loss in pips
+- `take_profit_pips`: Default take profit in pips
+- `max_open_positions`: Maximum number of open positions
 
 ## Trading Rules
 
@@ -170,6 +234,16 @@ The bot supports multiple types of trading rules:
 
 - **Trading Hours**: Restrict trading to specific hours
 
+## Database
+
+The bot uses SQLite database (`data/trading_bot.db`) to store:
+
+- **Trade History**: All executed trades with entry/exit prices, profit, etc.
+- **Open Positions**: Current positions being tracked
+- **Performance Metrics**: Daily performance statistics (win rate, profit factor, etc.)
+
+The database is automatically created and managed. All trades are logged automatically when executed.
+
 ## Project Structure
 
 ```
@@ -178,10 +252,14 @@ mt5-trading-bot/
 │   ├── broker_config.json      # Broker credentials & settings
 │   └── trading_rules.json      # Trading rules configuration
 ├── src/
+│   ├── api/
+│   │   └── app.py              # Web dashboard API server
 │   ├── connection/
-│   │   └── mt5_connector.py     # MT5 connection handler
+│   │   └── mt5_connector.py    # MT5 connection handler
 │   ├── data/
 │   │   └── market_data.py      # Market data & indicators
+│   ├── database/
+│   │   └── trade_db.py         # Database operations
 │   ├── rules/
 │   │   ├── risk_manager.py     # Risk management
 │   │   └── rule_engine.py      # Rule evaluation
@@ -191,10 +269,23 @@ mt5-trading-bot/
 │   │   ├── base_strategy.py    # Base strategy class
 │   │   └── example_strategy.py # Example strategy
 │   └── utils/
+│       ├── env_config.py       # Environment variable handling
 │       └── logger.py           # Logging utilities
-├── logs/                        # Log files (created automatically)
-├── main.py                      # Main bot entry point
+├── static/
+│   ├── css/
+│   │   └── dashboard.css       # Dashboard styles
+│   └── js/
+│       └── dashboard.js        # Dashboard JavaScript
+├── templates/
+│   └── dashboard.html          # Dashboard HTML
+├── data/                       # Database directory (created automatically)
+├── logs/                       # Log files (created automatically)
+├── main.py                     # Main bot entry point
+├── run_dashboard.py            # Dashboard server runner
+├── setup_credentials.py        # Interactive credential setup
+├── test_connection.py          # Connection test script
 ├── requirements.txt            # Python dependencies
+├── env.example                 # Environment variables template
 └── README.md                   # This file
 ```
 
@@ -207,7 +298,8 @@ mt5-trading-bot/
 5. **Risk Validation**: Checks if trade meets risk management criteria
 6. **Position Sizing**: Calculates optimal position size based on risk
 7. **Order Execution**: Places buy/sell orders with stop loss and take profit
-8. **Monitoring**: Continuously monitors positions and account status
+8. **Database Logging**: Logs all trades and positions to database
+9. **Monitoring**: Continuously monitors positions and account status
 
 ## Safety Features
 
@@ -217,18 +309,21 @@ mt5-trading-bot/
 - ✅ **Margin checks**: Ensures sufficient margin before trading
 - ✅ **Stop loss**: Automatic stop loss on all trades
 - ✅ **Take profit**: Automatic take profit targets
+- ✅ **Connection health checks**: Automatic reconnection if connection drops
+- ✅ **Config validation**: Validates all configurations before starting
 
 ## Logging
 
 All trading activities are logged to:
 - **Console**: Real-time output
-- **Log Files**: `logs/trading_bot_YYYYMMDD.log`
+- **Log Files**: `logs/trading_bot_YYYYMMDD.log` (with rotation, max 10MB per file, 5 backups)
 
 Logs include:
 - Connection status
 - Signal generation
 - Order execution
 - Position updates
+- Database operations
 - Error messages
 - Risk summaries
 
@@ -243,6 +338,7 @@ Logs include:
 2025-01-20 10:30:02 - TradingBot - INFO - Entry Price: 1.08500
 2025-01-20 10:30:02 - TradingBot - INFO - Lot Size: 0.10
 2025-01-20 10:30:03 - TradingBot - INFO - ✅ Buy order executed successfully
+2025-01-20 10:30:03 - TradingBot - DEBUG - Trade logged to database: ticket 12345
 ```
 
 ## Adding Custom Strategies
@@ -259,37 +355,70 @@ Logs include:
 
 ### Connection Issues
 
-- **"MT5 initialization failed"**: 
-  - Ensure MT5 terminal is installed and running
-  - Check the `path` in broker_config.json is correct
-  - Try running MT5 terminal as administrator
+**"MT5 initialization failed"**:
+- Ensure MT5 terminal is installed and running
+- Check the `path` in broker_config.json or `MT5_PATH` environment variable is correct
+- Try running MT5 terminal as administrator
 
-- **"MT5 login failed"**:
-  - Verify login credentials are correct
-  - Check server name matches exactly (case-sensitive)
-  - Ensure account allows automated trading
+**"MT5 login failed"**:
+- Verify login credentials are correct
+- Check server name matches exactly (case-sensitive)
+- Ensure account allows automated trading
+- Verify MT5 terminal is logged in
+
+**"Trading not allowed"**:
+- Enable automated trading in MT5: Tools → Options → Expert Advisors
+- Check "Allow automated trading" checkbox
 
 ### Trading Issues
 
-- **"Order failed"**:
-  - Check if trading is enabled on account
-  - Verify sufficient margin
-  - Check if symbol is tradeable
-  - Ensure market is open
+**"Order failed"**:
+- Check if trading is enabled on account
+- Verify sufficient margin
+- Check if symbol is tradeable
+- Ensure market is open
 
-- **"Insufficient free margin"**:
-  - Reduce `max_position_size` in trading_rules.json
-  - Close existing positions
-  - Increase account balance
+**"Insufficient free margin"**:
+- Reduce `max_position_size` in trading_rules.json
+- Close existing positions
+- Increase account balance
+
+### Dashboard Issues
+
+**Dashboard shows "Disconnected"**:
+- Ensure MT5 terminal is running
+- Check that broker credentials are configured correctly
+- Verify MT5 is logged in
+
+**No data shown**:
+- Make sure the bot has executed some trades (database needs data)
+- Check that `data/trading_bot.db` exists and has data
+- Verify database permissions
+
+**Charts not displaying**:
+- Check browser console for JavaScript errors
+- Ensure Chart.js is loading (check network tab)
+- Verify API endpoints are returning data
+
+## Security Best Practices
+
+1. ✅ **Use `.env` file** (not committed to git) for credentials
+2. ✅ **Never commit actual credentials** to git
+3. ✅ **Use demo account first** for testing
+4. ✅ **Keep credentials private** - don't share
+5. ✅ **Use environment variables** for production
+6. ✅ **Review `.gitignore`** to ensure sensitive files are excluded
 
 ## Risk Warning
 
 ⚠️ **Trading involves substantial risk of loss. This bot is for educational purposes. Always:**
+
 - Test on demo accounts first
 - Start with small position sizes
 - Monitor the bot closely
 - Understand the risks involved
 - Never risk more than you can afford to lose
+- Review and understand all trading rules before use
 
 ## License
 
@@ -302,6 +431,7 @@ For issues or questions:
 2. Review configuration files
 3. Ensure MT5 terminal is running
 4. Verify broker connection
+5. Run `python test_connection.py` to diagnose connection issues
 
 ## Next Steps
 
@@ -309,10 +439,10 @@ For issues or questions:
 2. ✅ Adjust risk parameters
 3. ✅ Customize trading rules
 4. ✅ Add your own strategies
-5. ✅ Monitor performance
-6. ⚠️ Only use on live account after thorough testing
+5. ✅ Monitor performance using dashboard
+6. ✅ Review database for trade history
+7. ⚠️ Only use on live account after thorough testing
 
 ---
 
 **Happy Trading! 📈**
-
