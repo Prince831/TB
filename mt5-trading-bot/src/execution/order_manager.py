@@ -1,0 +1,242 @@
+"""
+Order Manager
+Handles order execution and position management
+"""
+import MetaTrader5 as mt5
+from typing import Dict, Optional
+from datetime import datetime
+
+
+class OrderManager:
+    """Manages order execution and position management"""
+    
+    def __init__(self, connector, risk_manager):
+        self.connector = connector
+        self.risk_manager = risk_manager
+        self.magic_number = 234000  # Unique identifier for bot orders
+    
+    def place_order(self, symbol: str, order_type: int, volume: float, 
+                   price: Optional[float] = None, sl: Optional[float] = None, 
+                   tp: Optional[float] = None, comment: str = "") -> Dict:
+        """Place a market or pending order"""
+        if not self.connector.is_connected():
+            return {'success': False, 'error': 'Not connected to MT5'}
+        
+        symbol_info = self.connector.get_symbol_info(symbol)
+        if symbol_info is None:
+            return {'success': False, 'error': f'Symbol {symbol} not found'}
+        
+        # Get current price if not provided
+        if price is None:
+            tick = mt5.symbol_info_tick(symbol)
+            if tick is None:
+                return {'success': False, 'error': 'Failed to get current price'}
+            
+            if order_type == mt5.ORDER_TYPE_BUY:
+                price = tick.ask
+            else:
+                price = tick.bid
+        
+        # Prepare trade request
+        request = {
+            "action": mt5.TRADE_ACTION_DEAL,
+            "symbol": symbol,
+            "volume": volume,
+            "type": order_type,
+            "price": price,
+            "sl": sl if sl else 0,
+            "tp": tp if tp else 0,
+            "deviation": 20,
+            "magic": self.magic_number,
+            "comment": comment,
+            "type_time": mt5.ORDER_TIME_GTC,
+            "type_filling": mt5.ORDER_FILLING_IOC,
+        }
+        
+        # Send order
+        result = mt5.order_send(request)
+        
+        if result is None:
+            return {
+                'success': False,
+                'error': f'Order send failed. Error: {mt5.last_error()}'
+            }
+        
+        if result.retcode != mt5.TRADE_RETCODE_DONE:
+            return {
+                'success': False,
+                'error': f'Order failed. Retcode: {result.retcode}, Comment: {result.comment}',
+                'retcode': result.retcode
+            }
+        
+        return {
+            'success': True,
+            'order': result.order,
+            'volume': result.volume,
+            'price': result.price,
+            'comment': result.comment,
+            'request_id': result.request_id,
+            'retcode': result.retcode
+        }
+    
+    def place_buy_order(self, symbol: str, volume: float, sl: Optional[float] = None, 
+                       tp: Optional[float] = None, comment: str = "Bot Buy") -> Dict:
+        """Place a buy market order"""
+        return self.place_order(
+            symbol=symbol,
+            order_type=mt5.ORDER_TYPE_BUY,
+            volume=volume,
+            sl=sl,
+            tp=tp,
+            comment=comment
+        )
+    
+    def place_sell_order(self, symbol: str, volume: float, sl: Optional[float] = None, 
+                        tp: Optional[float] = None, comment: str = "Bot Sell") -> Dict:
+        """Place a sell market order"""
+        return self.place_order(
+            symbol=symbol,
+            order_type=mt5.ORDER_TYPE_SELL,
+            volume=volume,
+            sl=sl,
+            tp=tp,
+            comment=comment
+        )
+    
+    def close_position(self, ticket: int) -> Dict:
+        """Close an open position by ticket"""
+        if not self.connector.is_connected():
+            return {'success': False, 'error': 'Not connected to MT5'}
+        
+        positions = mt5.positions_get(ticket=ticket)
+        if positions is None or len(positions) == 0:
+            return {'success': False, 'error': f'Position {ticket} not found'}
+        
+        position = positions[0]
+        symbol = position.symbol
+        volume = position.volume
+        
+        # Determine opposite order type
+        if position.type == mt5.POSITION_TYPE_BUY:
+            order_type = mt5.ORDER_TYPE_SELL
+        else:
+            order_type = mt5.ORDER_TYPE_BUY
+        
+        # Get current price
+        tick = mt5.symbol_info_tick(symbol)
+        if tick is None:
+            return {'success': False, 'error': 'Failed to get current price'}
+        
+        price = tick.bid if order_type == mt5.ORDER_TYPE_SELL else tick.ask
+        
+        request = {
+            "action": mt5.TRADE_ACTION_DEAL,
+            "symbol": symbol,
+            "volume": volume,
+            "type": order_type,
+            "position": ticket,
+            "price": price,
+            "deviation": 20,
+            "magic": self.magic_number,
+            "comment": "Bot Close Position",
+            "type_time": mt5.ORDER_TIME_GTC,
+            "type_filling": mt5.ORDER_FILLING_IOC,
+        }
+        
+        result = mt5.order_send(request)
+        
+        if result is None:
+            return {
+                'success': False,
+                'error': f'Close order failed. Error: {mt5.last_error()}'
+            }
+        
+        if result.retcode != mt5.TRADE_RETCODE_DONE:
+            return {
+                'success': False,
+                'error': f'Close failed. Retcode: {result.retcode}, Comment: {result.comment}',
+                'retcode': result.retcode
+            }
+        
+        return {
+            'success': True,
+            'order': result.order,
+            'volume': result.volume,
+            'price': result.price,
+            'comment': result.comment
+        }
+    
+    def close_all_positions(self, symbol: Optional[str] = None) -> Dict:
+        """Close all open positions"""
+        positions = self.connector.get_positions(symbol)
+        
+        if not positions:
+            return {'success': True, 'closed': 0, 'message': 'No positions to close'}
+        
+        closed_count = 0
+        errors = []
+        
+        for position in positions:
+            result = self.close_position(position['ticket'])
+            if result['success']:
+                closed_count += 1
+            else:
+                errors.append(f"Position {position['ticket']}: {result.get('error', 'Unknown error')}")
+        
+        return {
+            'success': closed_count > 0,
+            'closed': closed_count,
+            'total': len(positions),
+            'errors': errors
+        }
+    
+    def modify_position(self, ticket: int, sl: Optional[float] = None, 
+                       tp: Optional[float] = None) -> Dict:
+        """Modify stop loss and/or take profit of an open position"""
+        if not self.connector.is_connected():
+            return {'success': False, 'error': 'Not connected to MT5'}
+        
+        positions = mt5.positions_get(ticket=ticket)
+        if positions is None or len(positions) == 0:
+            return {'success': False, 'error': f'Position {ticket} not found'}
+        
+        position = positions[0]
+        
+        request = {
+            "action": mt5.TRADE_ACTION_SLTP,
+            "symbol": position.symbol,
+            "position": ticket,
+            "sl": sl if sl else position.sl,
+            "tp": tp if tp else position.tp,
+        }
+        
+        result = mt5.order_send(request)
+        
+        if result is None:
+            return {
+                'success': False,
+                'error': f'Modify failed. Error: {mt5.last_error()}'
+            }
+        
+        if result.retcode != mt5.TRADE_RETCODE_DONE:
+            return {
+                'success': False,
+                'error': f'Modify failed. Retcode: {result.retcode}, Comment: {result.comment}',
+                'retcode': result.retcode
+            }
+        
+        return {
+            'success': True,
+            'order': result.order,
+            'comment': result.comment
+        }
+    
+    def get_positions_by_symbol(self, symbol: str) -> list:
+        """Get all positions for a specific symbol"""
+        return self.connector.get_positions(symbol)
+    
+    def get_total_profit(self, symbol: Optional[str] = None) -> float:
+        """Get total profit from all positions or specific symbol"""
+        positions = self.connector.get_positions(symbol)
+        return sum(p.get('profit', 0) for p in positions)
+

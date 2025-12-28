@@ -1,0 +1,45 @@
+{
+  "max_risk_per_trade": 0.02,
+  "max_daily_loss": 0.05,
+  "max_position_size": 0.1,
+  "stop_loss_pips": 50,
+  "take_profit_pips": 100,
+  "max_open_positions": 3,
+  "trading_hours": {
+    "enabled": false,
+    "start_hour": 8,
+    "end_hour": 18
+  },
+  "rules": [
+    {
+      "type": "technical",
+      "name": "MA_Crossover",
+      "enabled": true,
+      "params": {
+        "fast_period": 20,
+        "slow_period": 50
+      }
+    },
+    {
+      "type": "technical",
+      "name": "RSI_Oversold_Overbought",
+      "enabled": true,
+      "params": {
+        "period": 14,
+        "oversold": 30,
+        "overbought": 70
+      }
+    },
+    {
+      "type": "risk",
+      "name": "Daily_Loss_Limit",
+      "enabled": true
+    },
+    {
+      "type": "risk",
+      "name": "Max_Positions",
+      "enabled": true
+    }
+  ]
+}
+
