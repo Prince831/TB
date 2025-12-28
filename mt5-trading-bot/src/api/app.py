@@ -13,7 +13,7 @@ from typing import Dict, Any, Optional
 
 # Try to import CORS (optional)
 try:
-    from flask_cors import CORS
+    from flask_cors import CORS  # type: ignore
     CORS_AVAILABLE = True
 except ImportError:
     CORS_AVAILABLE = False
