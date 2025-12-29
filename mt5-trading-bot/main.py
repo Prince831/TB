@@ -221,14 +221,36 @@ class TradingBot:
             starting_balance = self.daily_starting_balance or account_info.get('balance', 0)
             ending_balance = account_info.get('balance', 0)
             
+            # Calculate total loss for profit factor and max drawdown
+            total_loss = abs(stats.get('total_profit', 0)) if stats.get('total_profit', 0) < 0 else 0
+            
+            # Calculate max drawdown from daily metrics history
+            # Get all daily metrics to calculate drawdown
+            daily_metrics_history = self.db.get_daily_metrics()
+            max_drawdown = 0
+            max_drawdown_pct = 0
+            if daily_metrics_history:
+                peak_balance = starting_balance
+                for metric in daily_metrics_history:
+                    metric_balance = metric.get('ending_balance', starting_balance)
+                    if metric_balance > peak_balance:
+                        peak_balance = metric_balance
+                drawdown = peak_balance - ending_balance if peak_balance > ending_balance else 0
+                drawdown_pct = (drawdown / peak_balance * 100) if peak_balance > 0 else 0
+                max_drawdown = drawdown
+                max_drawdown_pct = drawdown_pct
+            
             # Update daily metrics
             metrics = {
                 'total_trades': stats.get('total_trades', 0),
                 'winning_trades': stats.get('winning_trades', 0),
                 'losing_trades': stats.get('losing_trades', 0),
                 'total_profit': stats.get('total_profit', 0),
+                'total_loss': total_loss,
                 'win_rate': stats.get('win_rate', 0),
-                'profit_factor': stats.get('profit_factor', 0)
+                'profit_factor': stats.get('profit_factor', 0),
+                'max_drawdown': max_drawdown,
+                'max_drawdown_pct': max_drawdown_pct
             }
             
             self.db.update_daily_metrics(
