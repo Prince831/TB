@@ -412,18 +412,14 @@ def start_bot():
         
         # Start the bot process
         try:
-            # Change to the base directory
-            # On Windows, use CREATE_NEW_PROCESS_GROUP for proper termination
-            creation_flags = 0
-            if platform.system() == 'Windows':
-                creation_flags = subprocess.CREATE_NEW_PROCESS_GROUP
-            
+            # Start the bot as a subprocess
+            # Note: We don't use CREATE_NEW_PROCESS_GROUP because it makes termination harder
+            # Regular subprocess termination works fine with signal handlers
             process = subprocess.Popen(
                 [python_cmd, str(main_script)],
                 cwd=str(base_dir),
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                creationflags=creation_flags
+                stderr=subprocess.PIPE
             )
             
             bot_status['process'] = process
@@ -481,16 +477,16 @@ def stop_bot():
         
         # Check if process is still running
         if process.poll() is None:
-            # Process is still running, terminate it
+            # Process is still running, terminate it gracefully
             try:
-                if platform.system() == 'Windows':
-                    process.terminate()
-                    process.wait(timeout=5)
-                else:
-                    process.terminate()
-                    process.wait(timeout=5)
+                # Send SIGTERM (or equivalent) for graceful shutdown
+                # The bot's signal_handler will catch this and shutdown cleanly
+                process.terminate()
+                # Wait up to 10 seconds for graceful shutdown
+                process.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                # Force kill if it doesn't terminate
+                # Force kill if it doesn't terminate gracefully
+                self.logger.warning(f"Bot process {process.pid} did not terminate gracefully, forcing kill")
                 process.kill()
                 process.wait()
             except Exception as e:
