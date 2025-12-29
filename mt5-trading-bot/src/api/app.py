@@ -221,34 +221,82 @@ def get_trades():
 
 @app.route('/api/positions', methods=['GET'])
 def get_positions():
-    """Get current open positions"""
+    """Get current open positions (from MT5 if available, otherwise from database)"""
     try:
         symbol = request.args.get('symbol', None)
-        positions = db.get_open_positions(symbol=symbol)
-        
-        # Convert to JSON-serializable format
         positions_list = []
-        for pos in positions:
-            positions_list.append({
-                'id': pos.get('id'),
-                'ticket': pos.get('ticket'),
-                'symbol': pos.get('symbol'),
-                'order_type': pos.get('order_type'),
-                'volume': pos.get('volume'),
-                'entry_price': pos.get('entry_price'),
-                'current_price': pos.get('current_price'),
-                'stop_loss': pos.get('stop_loss'),
-                'take_profit': pos.get('take_profit'),
-                'profit': pos.get('profit'),
-                'swap': pos.get('swap'),
-                'entry_time': format_date_for_json(pos.get('entry_time')),
-                'comment': pos.get('comment'),
-                'magic_number': pos.get('magic_number')
-            })
+        data_source = 'database'  # Track where data came from
+        
+        # Try to get positions directly from MT5 for accuracy
+        if MT5Connector:
+            try:
+                base_dir = Path(__file__).parent.parent.parent
+                config_path = base_dir / 'config' / 'broker_config.json'
+                sys.path.insert(0, str(base_dir / 'src'))
+                from utils.logger import TradingLogger
+                logger = TradingLogger("DashboardAPI")
+                connector = MT5Connector(str(config_path), logger)
+                
+                if connector.is_connected() or connector.connect():
+                    # Get positions directly from MT5
+                    mt5_positions = connector.get_positions(symbol=symbol)
+                    
+                    if mt5_positions:
+                        # Convert MT5 positions to API format
+                        # Note: MT5 connector returns dict with 'type' field (0=BUY, 1=SELL)
+                        # Note: Connector's _position_to_dict doesn't include sl/tp/magic,
+                        # so we'll use 0 as defaults (same as main.py does)
+                        for pos in mt5_positions:
+                            # Convert position type: 0 = BUY, 1 = SELL (mt5.POSITION_TYPE_BUY = 0)
+                            pos_type = pos.get('type', 0)
+                            order_type = 'BUY' if pos_type == 0 else 'SELL'
+                            
+                            positions_list.append({
+                                'ticket': pos.get('ticket'),
+                                'symbol': pos.get('symbol'),
+                                'order_type': order_type,
+                                'volume': pos.get('volume', 0),
+                                'entry_price': pos.get('price_open', 0),
+                                'current_price': pos.get('price_current', 0),
+                                'stop_loss': pos.get('sl', 0),  # Default to 0 if not in connector dict
+                                'take_profit': pos.get('tp', 0),  # Default to 0 if not in connector dict
+                                'profit': pos.get('profit', 0),
+                                'swap': pos.get('swap', 0),
+                                'entry_time': format_date_for_json(datetime.fromtimestamp(pos.get('time', 0)) if pos.get('time') else datetime.now()),
+                                'comment': pos.get('comment', ''),
+                                'magic_number': pos.get('magic', 0)  # Default to 0 if not in connector dict
+                            })
+                        data_source = 'mt5'
+                    connector.disconnect()
+            except Exception as e:
+                # If MT5 fetch fails, fall back to database
+                pass
+        
+        # Fall back to database if MT5 not available or failed
+        if data_source == 'database':
+            db_positions = db.get_open_positions(symbol=symbol)
+            for pos in db_positions:
+                positions_list.append({
+                    'id': pos.get('id'),
+                    'ticket': pos.get('ticket'),
+                    'symbol': pos.get('symbol'),
+                    'order_type': pos.get('order_type'),
+                    'volume': pos.get('volume'),
+                    'entry_price': pos.get('entry_price'),
+                    'current_price': pos.get('current_price'),
+                    'stop_loss': pos.get('stop_loss'),
+                    'take_profit': pos.get('take_profit'),
+                    'profit': pos.get('profit'),
+                    'swap': pos.get('swap'),
+                    'entry_time': format_date_for_json(pos.get('entry_time')),
+                    'comment': pos.get('comment'),
+                    'magic_number': pos.get('magic_number')
+                })
         
         return jsonify({
             'positions': positions_list,
             'count': len(positions_list),
+            'data_source': data_source,  # Indicate source: 'mt5' or 'database'
             'timestamp': datetime.now().isoformat()
         }), 200
     except Exception as e:
