@@ -25,21 +25,29 @@ class OrderManager:
         2. IOC (Immediate or Cancel)  
         3. RETURN (Return remaining)
         
-        MT5 filling_mode is a bitmask. We need to check which modes are supported
-        and return the appropriate ORDER_FILLING constant.
+        MT5 filling_mode is a bitmask. The bit values are:
+        - 1 = SYMBOL_FILLING_FOK (Fill or Kill)
+        - 2 = SYMBOL_FILLING_IOC (Immediate or Cancel)
+        - 4 = SYMBOL_FILLING_RETURN (Return remaining)
+        
+        Note: MT5 module doesn't define SYMBOL_FILLING_* constants, so we use numeric values.
         """
         filling_mode_flags = symbol_info.filling_mode
         
         # Check each mode in order of preference using bitwise AND
-        # Try FOK first
-        if filling_mode_flags & mt5.SYMBOL_FILLING_FOK:
+        # FOK = 1
+        if filling_mode_flags & 1:
             return mt5.ORDER_FILLING_FOK
         
-        # Try IOC next
-        if filling_mode_flags & mt5.SYMBOL_FILLING_IOC:
+        # IOC = 2
+        if filling_mode_flags & 2:
             return mt5.ORDER_FILLING_IOC
         
-        # Default to RETURN (most brokers support this)
+        # RETURN = 4 (most brokers support this, so default to it)
+        if filling_mode_flags & 4:
+            return mt5.ORDER_FILLING_RETURN
+        
+        # Fallback: if no mode is detected, use RETURN (most common)
         return mt5.ORDER_FILLING_RETURN
     
     def place_order(self, symbol: str, order_type: int, volume: float, 
