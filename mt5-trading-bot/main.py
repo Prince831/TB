@@ -152,9 +152,10 @@ class TradingBot:
             
             # Update active positions
             for pos in positions:
+                pos_symbol = pos.get('symbol') or symbol or self.symbol
                 self.db.update_position({
                     'ticket': pos.get('ticket'),
-                    'symbol': pos.get('symbol', self.symbol),
+                    'symbol': pos_symbol,
                     'order_type': 'BUY' if pos.get('type') == mt5.POSITION_TYPE_BUY else 'SELL',
                     'volume': pos.get('volume', 0),
                     'entry_price': pos.get('price_open', 0),
