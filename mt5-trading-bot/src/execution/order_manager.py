@@ -21,30 +21,26 @@ class OrderManager:
         """Determine the appropriate filling mode for the symbol
         
         Returns the first supported filling mode, with preference:
-        1. FOK (Fill or Kill) - 2
-        2. IOC (Immediate or Cancel) - 1
-        3. RETURN (Return remaining) - 0
+        1. FOK (Fill or Kill)
+        2. IOC (Immediate or Cancel)  
+        3. RETURN (Return remaining)
         
-        MT5 filling_mode is a bitmask, so we check each mode.
+        MT5 filling_mode is a bitmask. We need to check which modes are supported
+        and return the appropriate ORDER_FILLING constant.
         """
-        # MT5 filling mode constants (bitmask values)
-        # ORDER_FILLING_RETURN = 0 (default, most common)
-        # ORDER_FILLING_IOC = 1
-        # ORDER_FILLING_FOK = 2
-        
         filling_mode_flags = symbol_info.filling_mode
         
-        # Check each mode in order of preference
-        # Try FOK first (value 2)
-        if (filling_mode_flags & 2) == 2:
-            return 2  # ORDER_FILLING_FOK
+        # Check each mode in order of preference using bitwise AND
+        # Try FOK first
+        if filling_mode_flags & mt5.SYMBOL_FILLING_FOK:
+            return mt5.ORDER_FILLING_FOK
         
-        # Try IOC next (value 1)
-        if (filling_mode_flags & 1) == 1:
-            return 1  # ORDER_FILLING_IOC
+        # Try IOC next
+        if filling_mode_flags & mt5.SYMBOL_FILLING_IOC:
+            return mt5.ORDER_FILLING_IOC
         
-        # Default to RETURN (value 0) - most brokers support this
-        return 0  # ORDER_FILLING_RETURN
+        # Default to RETURN (most brokers support this)
+        return mt5.ORDER_FILLING_RETURN
     
     def place_order(self, symbol: str, order_type: int, volume: float, 
                    price: Optional[float] = None, sl: Optional[float] = None, 
