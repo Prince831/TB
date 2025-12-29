@@ -260,6 +260,8 @@ class TradeDatabase:
                 SUM(CASE WHEN profit < 0 THEN 1 ELSE 0 END) as losing_trades,
                 SUM(CASE WHEN profit = 0 THEN 1 ELSE 0 END) as breakeven_trades,
                 SUM(profit) as total_profit,
+                SUM(CASE WHEN profit > 0 THEN profit ELSE 0 END) as total_wins,
+                SUM(CASE WHEN profit < 0 THEN ABS(profit) ELSE 0 END) as total_losses,
                 AVG(CASE WHEN profit > 0 THEN profit ELSE NULL END) as avg_win,
                 AVG(CASE WHEN profit < 0 THEN profit ELSE NULL END) as avg_loss,
                 MAX(profit) as max_win,
@@ -280,6 +282,9 @@ class TradeDatabase:
                 'breakeven_trades': 0,
                 'win_rate': 0,
                 'total_profit': 0,
+                'total_wins': 0,
+                'total_losses': 0,
+                'total_loss': 0,
                 'avg_win': 0,
                 'avg_loss': 0,
                 'max_win': 0,
@@ -291,11 +296,15 @@ class TradeDatabase:
         total_trades = row['total_trades'] or 0
         winning_trades = row['winning_trades'] or 0
         total_profit = row['total_profit'] or 0
+        total_wins = row['total_wins'] or 0
+        total_losses = row['total_losses'] or 0
+        total_loss = total_losses  # Alias for consistency
         avg_win = row['avg_win'] or 0
         avg_loss = abs(row['avg_loss'] or 0)
         
         win_rate = (winning_trades / total_trades * 100) if total_trades > 0 else 0
-        profit_factor = (avg_win / avg_loss) if avg_loss > 0 and avg_win > 0 else 0
+        # Use standard profit factor formula: total_wins / total_losses
+        profit_factor = (total_wins / total_losses) if total_losses > 0 else 0
         
         return {
             'total_trades': total_trades,
@@ -304,6 +313,9 @@ class TradeDatabase:
             'breakeven_trades': row['breakeven_trades'] or 0,
             'win_rate': round(win_rate, 2),
             'total_profit': round(total_profit, 2),
+            'total_wins': round(total_wins, 2),
+            'total_losses': round(total_losses, 2),
+            'total_loss': round(total_loss, 2),  # Alias for backward compatibility
             'avg_win': round(avg_win, 2),
             'avg_loss': round(-row['avg_loss'], 2) if row['avg_loss'] else 0,
             'max_win': round(row['max_win'] or 0, 2),

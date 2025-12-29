@@ -281,24 +281,56 @@ class TradingBot:
             starting_balance = self.daily_starting_balance or account_info.get('balance', 0)
             ending_balance = account_info.get('balance', 0)
             
-            # Calculate total loss for profit factor and max drawdown
-            total_loss = abs(stats.get('total_profit', 0)) if stats.get('total_profit', 0) < 0 else 0
+            # Get total_loss from statistics (already calculated from losing trades)
+            total_loss = stats.get('total_loss', 0) or 0
             
             # Calculate max drawdown from daily metrics history
             # Get all daily metrics to calculate drawdown
             daily_metrics_history = self.db.get_daily_metrics()
             max_drawdown = 0
             max_drawdown_pct = 0
+            
             if daily_metrics_history:
-                peak_balance = starting_balance
+                # Build equity curve from all historical metrics
+                equity_curve = [starting_balance]  # Start with today's starting balance
+                
+                # Add all historical ending balances (sorted by date)
+                sorted_metrics = sorted(daily_metrics_history, key=lambda x: str(x.get('date', '')))
+                for metric in sorted_metrics:
+                    equity_curve.append(metric.get('ending_balance', starting_balance))
+                
+                # Add current ending balance
+                equity_curve.append(ending_balance)
+                
+                # Calculate maximum drawdown across entire equity curve
+                peak = equity_curve[0]
+                max_dd = 0
+                max_dd_pct = 0
+                
+                for equity in equity_curve:
+                    if equity > peak:
+                        peak = equity
+                    drawdown = peak - equity
+                    if drawdown > max_dd:
+                        max_dd = drawdown
+                    if peak > 0:
+                        dd_pct = (drawdown / peak) * 100
+                        if dd_pct > max_dd_pct:
+                            max_dd_pct = dd_pct
+                
+                max_drawdown = max_dd
+                max_drawdown_pct = max_dd_pct
+            
+            # Also check if existing max_drawdown in stored metrics is larger
+            # (to preserve maximum across all time)
+            if daily_metrics_history:
                 for metric in daily_metrics_history:
-                    metric_balance = metric.get('ending_balance', starting_balance)
-                    if metric_balance > peak_balance:
-                        peak_balance = metric_balance
-                drawdown = peak_balance - ending_balance if peak_balance > ending_balance else 0
-                drawdown_pct = (drawdown / peak_balance * 100) if peak_balance > 0 else 0
-                max_drawdown = drawdown
-                max_drawdown_pct = drawdown_pct
+                    existing_dd = metric.get('max_drawdown', 0) or 0
+                    existing_dd_pct = metric.get('max_drawdown_pct', 0) or 0
+                    if existing_dd > max_drawdown:
+                        max_drawdown = existing_dd
+                    if existing_dd_pct > max_drawdown_pct:
+                        max_drawdown_pct = existing_dd_pct
             
             # Update daily metrics
             metrics = {
