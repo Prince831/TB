@@ -486,7 +486,7 @@ def stop_bot():
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 # Force kill if it doesn't terminate gracefully
-                self.logger.warning(f"Bot process {process.pid} did not terminate gracefully, forcing kill")
+                # Note: Process will be force killed, logging happens in bot's cleanup
                 process.kill()
                 process.wait()
             except Exception as e:
