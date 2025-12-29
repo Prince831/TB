@@ -141,13 +141,20 @@ class TradingBot:
         
         Args:
             symbol: Optional symbol to sync. If None, syncs all symbols.
+            Note: When syncing per symbol, we still check all positions for closure detection.
         """
         try:
-            # Get positions for the specified symbol (or all if None)
-            positions = self.connector.get_positions(symbol)
-            active_ticket_ids = {pos.get('ticket') for pos in positions}
+            # Get ALL positions from MT5 (to properly detect closed positions across symbols)
+            all_mt5_positions = self.connector.get_positions()
+            active_ticket_ids = {pos.get('ticket') for pos in all_mt5_positions}
             
-            # Get positions from database that should be active (for this symbol)
+            # Filter positions by symbol if specified
+            if symbol:
+                positions = [pos for pos in all_mt5_positions if pos.get('symbol') == symbol]
+            else:
+                positions = all_mt5_positions
+            
+            # Get positions from database that should be active
             db_positions = self.db.get_open_positions(symbol=symbol)
             
             # Update active positions
@@ -170,37 +177,68 @@ class TradingBot:
                 })
             
             # Check for positions in database that are no longer active (closed by SL/TP)
-            for db_pos in db_positions:
+            # Check ALL db positions, not just filtered by symbol, to catch all closures
+            all_db_positions = self.db.get_open_positions()  # Get all, not filtered
+            for db_pos in all_db_positions:
                 ticket = db_pos.get('ticket')
                 if ticket not in active_ticket_ids:
                     # Position was closed - update trade with exit info
                     try:
-                        # Try to get deal history for this ticket
-                        deals = mt5.history_deals_get(ticket=ticket)
-                        if deals and len(deals) > 0:
-                            # Find the closing deal
-                            closing_deal = None
-                            for deal in reversed(deals):
-                                if deal.entry == mt5.DEAL_ENTRY_OUT:
+                        # Get deal history - use position parameter to get deals for this position
+                        # Note: position identifier in deals is different from position ticket
+                        # Get all recent deals and filter by position identifier
+                        from_date = datetime.now().timestamp() - 86400  # Last 24 hours
+                        all_deals = mt5.history_deals_get(from_date, datetime.now().timestamp())
+                        
+                        closing_deal = None
+                        if all_deals and len(all_deals) > 0:
+                            # Find deals related to this position ticket
+                            # The position identifier in deals should match the position ticket
+                            for deal in reversed(all_deals):
+                                # Check if this deal closes the position (entry = OUT)
+                                if deal.entry == mt5.DEAL_ENTRY_OUT and deal.position_id == ticket:
                                     closing_deal = deal
                                     break
+                        
+                        if closing_deal:
+                            exit_price = closing_deal.price
+                            profit = closing_deal.profit + closing_deal.swap  # Include swap in profit
+                            self.db.update_trade_exit(
+                                ticket=ticket,
+                                exit_price=exit_price,
+                                profit=profit,
+                                exit_time=datetime.fromtimestamp(closing_deal.time)
+                            )
+                            self.logger.info(f"Position {ticket} closed. Exit price: {exit_price}, Profit: {profit:.2f}")
+                        else:
+                            # If no closing deal found, use position data from DB before deleting
+                            # Calculate profit from entry/exit if we have the data
+                            entry_price = db_pos.get('entry_price', 0)
+                            current_price = db_pos.get('current_price', entry_price)
+                            profit = db_pos.get('profit', 0) or 0
+                            swap = db_pos.get('swap', 0) or 0
+                            total_profit = profit + swap
                             
-                            if closing_deal:
-                                exit_price = closing_deal.price
-                                profit = closing_deal.profit
-                                self.db.update_trade_exit(
-                                    ticket=ticket,
-                                    exit_price=exit_price,
-                                    profit=profit,
-                                    exit_time=datetime.fromtimestamp(closing_deal.time)
-                                )
+                            # Try to get current price from MT5 history if available
+                            self.db.update_trade_exit(
+                                ticket=ticket,
+                                exit_price=current_price,
+                                profit=total_profit,
+                                exit_time=datetime.now()
+                            )
+                            self.logger.warning(f"Position {ticket} closed but no closing deal found. Using estimated profit: {total_profit:.2f}")
+                        
                         # Remove from positions table
                         self.db.delete_position(ticket)
-                        self.logger.info(f"Position {ticket} closed (SL/TP hit). Updated in database.")
+                        self.logger.info(f"Position {ticket} removed from positions table.")
                     except Exception as e:
                         self.logger.warning(f"Failed to update closed position {ticket}: {e}")
+                        import traceback
+                        self.logger.warning(traceback.format_exc())
         except Exception as e:
             self.logger.warning(f"Failed to sync positions to database: {e}")
+            import traceback
+            self.logger.warning(traceback.format_exc())
     
     def _update_daily_metrics(self, account_info: Dict[str, Any]):
         """Update daily performance metrics in database"""
@@ -349,8 +387,10 @@ class TradingBot:
                     self.logger.info(f"Open positions for {symbol}: {len(positions)}")
                     self.logger.info(f"Total open positions: {len(all_positions)}")
                     
-                    # Update positions in database for this symbol
-                    self._sync_positions_to_database(symbol=symbol)
+                    # Sync ALL positions to database (only once per iteration, not per symbol)
+                    # This ensures closed positions are detected properly across all symbols
+                    if symbol == self.symbols[0]:  # Only sync once on first symbol
+                        self._sync_positions_to_database(symbol=None)  # Sync all positions
                     
                     # Risk validation (using all positions for account-level checks)
                     risk_validation = self.risk_manager.validate_trade(
