@@ -262,8 +262,18 @@ def get_performance():
         symbol = request.args.get('symbol', None)
         days = request.args.get('days', type=int, default=30)
         
-        # Get trade statistics
+        # Get trade statistics (closed trades only)
         stats = db.get_trade_statistics(symbol=symbol)
+        
+        # Get unrealized profit from open positions
+        open_positions = db.get_open_positions(symbol=symbol)
+        unrealized_profit = sum(pos.get('profit', 0) or 0 for pos in open_positions)
+        unrealized_swap = sum(pos.get('swap', 0) or 0 for pos in open_positions)
+        total_unrealized = unrealized_profit + unrealized_swap
+        
+        # Combine closed trades profit with open positions unrealized profit
+        closed_profit = stats.get('total_profit', 0) or 0
+        total_profit = closed_profit + total_unrealized
         
         # Ensure stats values are JSON-serializable (handle None, convert floats)
         if stats:
@@ -279,6 +289,11 @@ def get_performance():
             stats = serializable_stats
         else:
             stats = {}
+        
+        # Update total_profit to include unrealized profit from open positions
+        stats['total_profit'] = float(total_profit)
+        stats['closed_profit'] = float(closed_profit)
+        stats['unrealized_profit'] = float(total_unrealized)
         
         # Get daily metrics
         start_date = datetime.now() - timedelta(days=days)
