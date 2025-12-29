@@ -136,14 +136,19 @@ class TradingBot:
         self.logger.info("Shutdown signal received. Stopping bot...")
         self.stop()
     
-    def _sync_positions_to_database(self):
-        """Sync current MT5 positions to database and detect closed positions"""
+    def _sync_positions_to_database(self, symbol: Optional[str] = None):
+        """Sync current MT5 positions to database and detect closed positions
+        
+        Args:
+            symbol: Optional symbol to sync. If None, syncs all symbols.
+        """
         try:
-            positions = self.connector.get_positions(self.symbol)
+            # Get positions for the specified symbol (or all if None)
+            positions = self.connector.get_positions(symbol)
             active_ticket_ids = {pos.get('ticket') for pos in positions}
             
-            # Get positions from database that should be active
-            db_positions = self.db.get_open_positions(symbol=self.symbol)
+            # Get positions from database that should be active (for this symbol)
+            db_positions = self.db.get_open_positions(symbol=symbol)
             
             # Update active positions
             for pos in positions:
@@ -206,10 +211,10 @@ class TradingBot:
                (datetime.now() - self.last_daily_metrics_update).total_seconds() < 3600:
                 return
             
-            # Get trade statistics for today
+            # Get trade statistics for today (all symbols, not just self.symbol)
             start_of_day = datetime.combine(today, datetime.min.time())
             stats = self.db.get_trade_statistics(
-                symbol=self.symbol,
+                symbol=None,  # Get stats for all symbols
                 start_date=start_of_day
             )
             
@@ -321,8 +326,8 @@ class TradingBot:
                     self.logger.info(f"Open positions for {symbol}: {len(positions)}")
                     self.logger.info(f"Total open positions: {len(all_positions)}")
                     
-                    # Update positions in database
-                    self._sync_positions_to_database()
+                    # Update positions in database for this symbol
+                    self._sync_positions_to_database(symbol=symbol)
                     
                     # Risk validation (using all positions for account-level checks)
                     risk_validation = self.risk_manager.validate_trade(
