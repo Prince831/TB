@@ -106,6 +106,24 @@ class TradingBot:
         self.daily_starting_balance = None
         self.last_daily_metrics_update = None
         
+        # Pyramiding configuration
+        pyramiding_config = self.rules_config.get('pyramiding', {})
+        self.pyramiding_enabled = pyramiding_config.get('enabled', False)
+        self.pyramiding_min_profit_pips = pyramiding_config.get('min_profit_pips', 30)
+        self.pyramiding_max_additions = pyramiding_config.get('max_additions', 2)
+        self.pyramiding_addition_size_pct = pyramiding_config.get('addition_size_pct', 0.5)
+        self.pyramiding_min_price_move_pips = pyramiding_config.get('min_price_move_pips', 20)
+        
+        # Trailing stop configuration
+        trailing_config = self.rules_config.get('trailing_stop', {})
+        self.trailing_stop_enabled = trailing_config.get('enabled', False)
+        self.trailing_stop_pips = trailing_config.get('trailing_pips', 30)
+        self.trailing_stop_activation_pips = trailing_config.get('activation_pips', 20)
+        self.trailing_stop_step_pips = trailing_config.get('step_pips', 5)
+        
+        # Track position additions for pyramiding (ticket -> count of additions)
+        self.position_additions = {}  # {ticket: addition_count}
+        
         # Setup signal handlers for graceful shutdown
         signal.signal(signal.SIGINT, self.signal_handler)
         signal.signal(signal.SIGTERM, self.signal_handler)
@@ -230,6 +248,9 @@ class TradingBot:
                         
                         # Remove from positions table
                         self.db.delete_position(ticket)
+                        # Clean up pyramiding tracking
+                        if ticket in self.position_additions:
+                            del self.position_additions[ticket]
                         self.logger.info(f"Position {ticket} removed from positions table.")
                     except Exception as e:
                         self.logger.warning(f"Failed to update closed position {ticket}: {e}")
@@ -302,6 +323,194 @@ class TradingBot:
             self.last_daily_metrics_update = datetime.now()
         except Exception as e:
             self.logger.warning(f"Failed to update daily metrics: {e}")
+    
+    def _update_trailing_stops(self, symbol: Optional[str] = None):
+        """Update trailing stops for open positions
+        
+        Args:
+            symbol: Optional symbol to process. If None, processes all symbols.
+        """
+        if not self.trailing_stop_enabled:
+            return
+        
+        try:
+            # Get positions for the symbol (or all if None)
+            if symbol:
+                positions = self.connector.get_positions(symbol)
+            else:
+                positions = self.connector.get_positions()
+            
+            for pos in positions:
+                try:
+                    ticket = pos.get('ticket')
+                    pos_symbol = pos.get('symbol')
+                    entry_price = pos.get('price_open', 0)
+                    current_price = pos.get('price_current', 0)
+                    current_sl = pos.get('sl', 0)
+                    is_buy = pos.get('type') == mt5.POSITION_TYPE_BUY
+                    
+                    if entry_price == 0 or current_price == 0:
+                        continue
+                    
+                    # Get symbol info for point calculation
+                    symbol_info = self.connector.get_symbol_info(pos_symbol)
+                    if not symbol_info:
+                        continue
+                    
+                    point = symbol_info.get('point', 0.0001)
+                    activation_distance = self.trailing_stop_activation_pips * point
+                    trailing_distance = self.trailing_stop_pips * point
+                    
+                    # Calculate current profit in pips
+                    if is_buy:
+                        profit_pips = (current_price - entry_price) / point
+                    else:
+                        profit_pips = (entry_price - current_price) / point
+                    
+                    # Only activate trailing stop if position is in profit by activation amount
+                    if profit_pips < self.trailing_stop_activation_pips:
+                        continue
+                    
+                    # Calculate new stop loss
+                    if is_buy:
+                        new_sl = current_price - trailing_distance
+                        # Only move SL up, never down
+                        if new_sl > current_sl + (self.trailing_stop_step_pips * point):
+                            result = self.order_manager.modify_position(ticket, sl=new_sl)
+                            if result['success']:
+                                self.logger.info(f"📍 Trailing stop updated for {pos_symbol} (ticket {ticket}): SL moved to {new_sl:.5f}")
+                    else:
+                        new_sl = current_price + trailing_distance
+                        # Only move SL down, never up
+                        if new_sl < current_sl - (self.trailing_stop_step_pips * point) or current_sl == 0:
+                            result = self.order_manager.modify_position(ticket, sl=new_sl)
+                            if result['success']:
+                                self.logger.info(f"📍 Trailing stop updated for {pos_symbol} (ticket {ticket}): SL moved to {new_sl:.5f}")
+                
+                except Exception as e:
+                    self.logger.warning(f"Failed to update trailing stop for position {pos.get('ticket')}: {e}")
+        
+        except Exception as e:
+            self.logger.warning(f"Failed to update trailing stops: {e}")
+    
+    def _handle_pyramiding(self, symbol: str, account_info: Dict[str, Any], 
+                          positions: List[Dict[str, Any]], df, signals: Dict[str, Any]):
+        """Add to winning positions (pyramiding)
+        
+        Args:
+            symbol: Trading symbol
+            account_info: Account information
+            positions: List of current positions for this symbol
+            df: Market data DataFrame
+            signals: Current trading signals
+        """
+        if not self.pyramiding_enabled:
+            return
+        
+        try:
+            # Only add to positions if we have a signal in the same direction
+            if not signals.get('buy') and not signals.get('sell'):
+                return
+            
+            for pos in positions:
+                try:
+                    ticket = pos.get('ticket')
+                    pos_symbol = pos.get('symbol')
+                    
+                    # Only process positions for the current symbol
+                    if pos_symbol != symbol:
+                        continue
+                    
+                    # Check if position already has maximum additions
+                    addition_count = self.position_additions.get(ticket, 0)
+                    if addition_count >= self.pyramiding_max_additions:
+                        continue
+                    
+                    entry_price = pos.get('price_open', 0)
+                    current_price = pos.get('price_current', 0)
+                    is_buy = pos.get('type') == mt5.POSITION_TYPE_BUY
+                    current_profit = pos.get('profit', 0)
+                    current_volume = pos.get('volume', 0)
+                    
+                    if entry_price == 0 or current_price == 0:
+                        continue
+                    
+                    # Get symbol info
+                    symbol_info = self.connector.get_symbol_info(pos_symbol)
+                    if not symbol_info:
+                        continue
+                    
+                    point = symbol_info.get('point', 0.0001)
+                    
+                    # Calculate profit in pips
+                    if is_buy:
+                        profit_pips = (current_price - entry_price) / point
+                        price_move_pips = (current_price - entry_price) / point
+                    else:
+                        profit_pips = (entry_price - current_price) / point
+                        price_move_pips = (entry_price - current_price) / point
+                    
+                    # Check if position is profitable enough
+                    if profit_pips < self.pyramiding_min_profit_pips:
+                        continue
+                    
+                    # Check if price has moved enough from entry
+                    if price_move_pips < self.pyramiding_min_price_move_pips:
+                        continue
+                    
+                    # Check signal direction matches position direction
+                    if is_buy and not signals.get('buy'):
+                        continue
+                    if not is_buy and not signals.get('sell'):
+                        continue
+                    
+                    # Calculate addition size (percentage of original position)
+                    addition_volume = current_volume * self.pyramiding_addition_size_pct
+                    
+                    # Get minimum volume step
+                    volume_step = symbol_info.get('volume_step', 0.01)
+                    volume_min = symbol_info.get('volume_min', 0.01)
+                    
+                    # Round to valid volume
+                    addition_volume = max(volume_min, round(addition_volume / volume_step) * volume_step)
+                    
+                    # Risk check: ensure we don't exceed max position size
+                    account_balance = account_info.get('balance', 0)
+                    max_position_value = account_balance * self.risk_manager.max_position_size
+                    
+                    # Rough estimate: position value ≈ volume * current_price (for CFDs)
+                    # This is a simplified check - actual calculation depends on contract size
+                    estimated_position_value = (current_volume + addition_volume) * current_price
+                    if estimated_position_value > max_position_value * 1.5:  # 1.5x buffer for safety
+                        self.logger.warning(f"Pyramiding skipped for {pos_symbol} (ticket {ticket}): Would exceed max position size")
+                        continue
+                    
+                    # Place addition order
+                    if is_buy:
+                        result = self.order_manager.place_buy_order(
+                            symbol=pos_symbol,
+                            volume=addition_volume,
+                            comment=f"Bot Pyramid Add {addition_count + 1}"
+                        )
+                    else:
+                        result = self.order_manager.place_sell_order(
+                            symbol=pos_symbol,
+                            volume=addition_volume,
+                            comment=f"Bot Pyramid Add {addition_count + 1}"
+                        )
+                    
+                    if result['success']:
+                        # Track addition
+                        self.position_additions[ticket] = addition_count + 1
+                        self.logger.info(f"📈 Pyramiding: Added {addition_volume} lots to {pos_symbol} position (ticket {ticket}, addition #{addition_count + 1})")
+                    else:
+                        self.logger.warning(f"Pyramiding failed for {pos_symbol} (ticket {ticket}): {result.get('error')}")
+                
+                except Exception as e:
+                    self.logger.warning(f"Failed to process pyramiding for position {pos.get('ticket')}: {e}")
+        
+        except Exception as e:
+            self.logger.warning(f"Failed to handle pyramiding: {e}")
     
     def start(self):
         """Start the trading bot"""
@@ -415,6 +624,12 @@ class TradingBot:
                     signals = self.rule_engine.evaluate_rules(df, account_info, positions)
                     
                     self.logger.info(f"{symbol} - Signal evaluation: {signals['reason']}")
+                    
+                    # Update trailing stops for existing positions
+                    self._update_trailing_stops(symbol=symbol)
+                    
+                    # Handle pyramiding (adding to winning positions)
+                    self._handle_pyramiding(symbol, account_info, positions, df, signals)
                     
                     # Execute trades based on signals
                     if signals['close_all']:

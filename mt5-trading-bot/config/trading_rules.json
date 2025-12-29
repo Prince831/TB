@@ -15,6 +15,19 @@
     "start_hour": 8,
     "end_hour": 18
   },
+  "pyramiding": {
+    "enabled": true,
+    "min_profit_pips": 30,
+    "max_additions": 2,
+    "addition_size_pct": 0.5,
+    "min_price_move_pips": 20
+  },
+  "trailing_stop": {
+    "enabled": true,
+    "trailing_pips": 30,
+    "activation_pips": 20,
+    "step_pips": 5
+  },
   "rules": [
     {
       "type": "technical",
