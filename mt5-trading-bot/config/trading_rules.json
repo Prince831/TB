@@ -28,6 +28,12 @@
     "activation_pips": 20,
     "step_pips": 5
   },
+  "sentiment": {
+    "enabled": true,
+    "require_bullish_for_buy": true,
+    "require_bearish_for_sell": false,
+    "min_sentiment_threshold": 0.05
+  },
   "rules": [
     {
       "type": "technical",
@@ -45,6 +51,11 @@
     {
       "type": "risk",
       "name": "Max_Positions",
+      "enabled": true
+    },
+    {
+      "type": "sentiment",
+      "name": "Sentiment_Filter",
       "enabled": true
     }
   ]

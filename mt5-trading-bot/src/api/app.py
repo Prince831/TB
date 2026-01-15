@@ -22,6 +22,7 @@ except ImportError:
 
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent))  # src directory
 
 try:
     from database.trade_db import TradeDatabase
@@ -604,6 +605,47 @@ def health_check():
         'status': 'healthy',
         'timestamp': datetime.now().isoformat()
     }), 200
+
+
+@app.route('/api/market-sentiment', methods=['GET'])
+def get_market_sentiment():
+    """Get market sentiment analysis from news"""
+    try:
+        if not MarketNewsService or not SentimentAnalyzer:
+            return jsonify({'error': 'Market sentiment module not available'}), 503
+
+        broker_config = load_broker_config()
+        service = MarketNewsService(broker_config)
+        analyzer = SentimentAnalyzer()
+
+        news = service.fetch_all_news()
+        analyzed_news = analyzer.analyze_news(news)
+
+        news_dicts = [{
+            'title': item.title,
+            'description': item.description,
+            'url': item.url,
+            'source': item.source,
+            'published_at': item.published_at.isoformat() if item.published_at else None,
+            'sentiment': item.sentiment
+        } for item in analyzed_news]
+
+        db.save_news(news_dicts)
+
+        summary = analyzer.get_market_sentiment(analyzed_news)
+        recent_news = db.get_recent_news(10)
+
+        return jsonify({
+            'summary': summary,
+            'recent_news': recent_news,
+            'timestamp': datetime.now().isoformat()
+        }), 200
+
+    except Exception as e:
+        import traceback
+        error_trace = traceback.format_exc()
+        print(f"Error in market-sentiment endpoint: {error_trace}")
+        return jsonify({'error': str(e)}), 500
 
 
 if __name__ == '__main__':
