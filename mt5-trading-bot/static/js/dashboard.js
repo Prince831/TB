@@ -8,28 +8,74 @@ let profitChart = null;
 // Update interval (5 seconds)
 const UPDATE_INTERVAL = 5000;
 
-// Format currency
+// Symbol color mapping (centralized for consistency)
+const SYMBOL_COLORS = {
+    'XAUUSD': '#FFD700', // Gold
+    'BTCUSD': '#F7931A', // Bitcoin orange
+    'EURUSD': '#4A90E2', // Blue
+    'GBPUSD': '#7ED321', // Green
+    'USDJPY': '#BD10E0', // Purple
+    'AUDUSD': '#FF6B6B', // Red
+    'USDCAD': '#4ECDC4', // Teal
+    'NZDUSD': '#FFE66D', // Yellow
+    'USDCHF': '#95E1D3', // Mint
+};
+
+// Default color for unknown symbols
+const DEFAULT_SYMBOL_COLOR = '#50E3C2';
+
+// ==================== Formatting Functions ====================
+
+/**
+ * Format currency value
+ */
 function formatCurrency(value) {
     return new Intl.NumberFormat('en-US', {
         style: 'currency',
         currency: 'USD',
-        minimumFractionDigits: 2
-    }).format(value);
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    }).format(value || 0);
 }
 
-// Format percentage
+/**
+ * Format percentage value
+ */
 function formatPercent(value) {
-    return `${value.toFixed(2)}%`;
+    return `${(value || 0).toFixed(2)}%`;
 }
 
-// Format date
+/**
+ * Format date string
+ */
 function formatDate(dateString) {
     if (!dateString) return '-';
-    const date = new Date(dateString);
-    return date.toLocaleString();
+    try {
+        const date = new Date(dateString);
+        return date.toLocaleString('en-US', {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit'
+        });
+    } catch (e) {
+        return dateString;
+    }
 }
 
-// Fetch API data
+/**
+ * Get symbol color
+ */
+function getSymbolColor(symbol) {
+    return SYMBOL_COLORS[symbol] || DEFAULT_SYMBOL_COLOR;
+}
+
+// ==================== API Functions ====================
+
+/**
+ * Fetch data from API endpoint
+ */
 async function fetchAPI(endpoint) {
     try {
         const response = await fetch(`${API_BASE}${endpoint}`);
@@ -43,7 +89,11 @@ async function fetchAPI(endpoint) {
     }
 }
 
-// Update bot status
+// ==================== Status Update Functions ====================
+
+/**
+ * Update bot status section
+ */
 async function updateStatus() {
     const data = await fetchAPI('/status');
     if (!data) return;
@@ -61,26 +111,28 @@ async function updateStatus() {
 
     // Update status indicator
     if (data.mt5_connected && data.bot_running) {
-        statusDot.className = 'status-dot running';
-        statusText.textContent = 'Bot Running';
+        if (statusDot) statusDot.className = 'status-dot running';
+        if (statusText) statusText.textContent = 'Bot Running';
     } else if (data.mt5_connected) {
-        statusDot.className = 'status-dot';
-        statusText.textContent = 'Connected (Bot Stopped)';
+        if (statusDot) statusDot.className = 'status-dot';
+        if (statusText) statusText.textContent = 'Connected (Bot Stopped)';
     } else {
-        statusDot.className = 'status-dot disconnected';
-        statusText.textContent = 'Disconnected';
+        if (statusDot) statusDot.className = 'status-dot disconnected';
+        if (statusText) statusText.textContent = 'Disconnected';
     }
 
     // Update bot control buttons
-    if (data.bot_running) {
-        startBotBtn.style.display = 'none';
-        stopBotBtn.style.display = 'inline-block';
-    } else {
-        startBotBtn.style.display = 'inline-block';
-        stopBotBtn.style.display = 'none';
+    if (startBotBtn && stopBotBtn) {
+        if (data.bot_running) {
+            startBotBtn.style.display = 'none';
+            stopBotBtn.style.display = 'inline-block';
+        } else {
+            startBotBtn.style.display = 'inline-block';
+            stopBotBtn.style.display = 'none';
+        }
     }
 
-    // Update bot status section (if elements exist)
+    // Update bot status section
     if (botRunning) {
         botRunning.textContent = data.bot_running ? 'Running' : 'Stopped';
         botRunning.className = `status-value ${data.bot_running ? 'running' : 'stopped'}`;
@@ -102,6 +154,7 @@ async function updateStatus() {
             if (symbolLabel) symbolLabel.textContent = 'Symbol:';
         }
     }
+    
     if (botTimeframe) botTimeframe.textContent = data.timeframe || '-';
     
     // Update symbols badges section
@@ -120,9 +173,15 @@ async function updateStatus() {
     }
 }
 
-// Start bot
+// ==================== Bot Control Functions ====================
+
+/**
+ * Start the trading bot
+ */
 async function startBot() {
     const startBtn = document.getElementById('startBotBtn');
+    if (!startBtn) return;
+    
     startBtn.disabled = true;
     startBtn.textContent = 'Starting...';
     
@@ -137,25 +196,28 @@ async function startBot() {
         const data = await response.json();
         
         if (data.success) {
-            alert('Bot started successfully!');
-            // Refresh status
+            showNotification('Bot started successfully!', 'success');
             await updateStatus();
         } else {
-            alert(`Failed to start bot: ${data.error || data.message}`);
+            showNotification(`Failed to start bot: ${data.error || data.message}`, 'error');
             startBtn.disabled = false;
             startBtn.textContent = '▶ Start Bot';
         }
     } catch (error) {
         console.error('Error starting bot:', error);
-        alert(`Error starting bot: ${error.message}`);
+        showNotification(`Error starting bot: ${error.message}`, 'error');
         startBtn.disabled = false;
         startBtn.textContent = '▶ Start Bot';
     }
 }
 
-// Stop bot
+/**
+ * Stop the trading bot
+ */
 async function stopBot() {
     const stopBtn = document.getElementById('stopBotBtn');
+    if (!stopBtn) return;
+    
     stopBtn.disabled = true;
     stopBtn.textContent = 'Stopping...';
     
@@ -176,31 +238,49 @@ async function stopBot() {
         const data = await response.json();
         
         if (data.success) {
-            alert('Bot stopped successfully!');
-            // Refresh status
+            showNotification('Bot stopped successfully!', 'success');
             await updateStatus();
         } else {
-            alert(`Failed to stop bot: ${data.error || data.message}`);
+            showNotification(`Failed to stop bot: ${data.error || data.message}`, 'error');
             stopBtn.disabled = false;
             stopBtn.textContent = '⏹ Stop Bot';
         }
     } catch (error) {
         console.error('Error stopping bot:', error);
-        alert(`Error stopping bot: ${error.message}`);
+        showNotification(`Error stopping bot: ${error.message}`, 'error');
         stopBtn.disabled = false;
         stopBtn.textContent = '⏹ Stop Bot';
     }
 }
 
-// Update performance metrics
+/**
+ * Show notification (simple implementation, can be enhanced)
+ */
+function showNotification(message, type = 'info') {
+    // Simple alert for now - can be replaced with a toast notification library
+    if (type === 'success') {
+        console.log('✅', message);
+    } else if (type === 'error') {
+        console.error('❌', message);
+        alert(message);
+    } else {
+        console.log('ℹ️', message);
+    }
+}
+
+// ==================== Performance Update Functions ====================
+
+/**
+ * Update performance metrics
+ */
 async function updatePerformance() {
     const data = await fetchAPI('/performance');
     if (!data) {
         console.warn('Failed to fetch performance data');
         return;
     }
+    
     if (!data.statistics) {
-        // Initialize empty statistics if not available
         data.statistics = {
             total_profit: 0,
             win_rate: 0,
@@ -221,78 +301,68 @@ async function updatePerformance() {
     const profitFactor = document.getElementById('profitFactor');
     const maxDrawdown = document.getElementById('maxDrawdown');
 
-    totalProfit.textContent = formatCurrency(stats.total_profit || 0);
-    totalProfit.className = `metric-value ${(stats.total_profit || 0) >= 0 ? 'positive' : 'negative'}`;
+    if (totalProfit) {
+        totalProfit.textContent = formatCurrency(stats.total_profit || 0);
+        totalProfit.className = `metric-value ${(stats.total_profit || 0) >= 0 ? 'positive' : 'negative'}`;
+    }
 
-    winRate.textContent = formatPercent(stats.win_rate || 0);
-    totalTrades.textContent = stats.total_trades || 0;
-    profitFactor.textContent = (stats.profit_factor || 0).toFixed(2);
-    maxDrawdown.textContent = formatPercent(Math.abs(stats.max_drawdown_pct || 0));
+    if (winRate) winRate.textContent = formatPercent(stats.win_rate || 0);
+    if (totalTrades) totalTrades.textContent = stats.total_trades || 0;
+    if (profitFactor) profitFactor.textContent = (stats.profit_factor || 0).toFixed(2);
+    if (maxDrawdown) maxDrawdown.textContent = formatPercent(Math.abs(stats.max_drawdown_pct || 0));
 
-    // Update daily performance chart
+    // Update charts
     if (data.daily_metrics && data.daily_metrics.length > 0) {
         updateDailyChart(data.daily_metrics);
     }
 
-    // Update profit distribution chart
     if (data.statistics.total_trades > 0) {
         updateProfitChart(stats);
     }
 }
 
-// Update symbols badges display
+// ==================== Symbols Badges ====================
+
+/**
+ * Update symbols badges display
+ */
 function updateSymbolsBadges(symbols) {
     const badgesContainer = document.getElementById('symbolsBadges');
     if (!badgesContainer) return;
     
     if (!symbols || symbols.length === 0) {
-        badgesContainer.innerHTML = '<div style="padding: 10px; color: #888;">No symbols configured</div>';
+        badgesContainer.innerHTML = '<div style="padding: 10px; color: rgba(255,255,255,0.7);">No symbols configured</div>';
         return;
     }
     
-    // Color coding for different symbols
-    const symbolColors = {
-        'XAUUSD': '#FFD700', // Gold
-        'BTCUSD': '#F7931A', // Bitcoin orange
-        'EURUSD': '#4A90E2', // Blue
-        'GBPUSD': '#7ED321', // Green
-        'USDJPY': '#BD10E0', // Purple
-    };
-    
     badgesContainer.innerHTML = symbols.map(symbol => {
-        const color = symbolColors[symbol] || '#50E3C2';
+        const color = getSymbolColor(symbol);
         return `
-            <div style="
-                background: linear-gradient(135deg, ${color}22, ${color}11);
-                border: 2px solid ${color};
-                color: ${color};
-                padding: 12px 20px;
-                border-radius: 8px;
-                font-weight: 600;
-                font-size: 1.1rem;
-                display: flex;
-                align-items: center;
-                gap: 8px;
-                box-shadow: 0 2px 8px rgba(0,0,0,0.2);
-            ">
-                <span style="font-size: 1.3rem;">●</span>
+            <div class="symbol-badge" style="background: linear-gradient(135deg, ${color}dd, ${color}aa);">
+                <span style="font-size: 1.3rem; margin-right: 8px;">●</span>
                 <span>${symbol}</span>
             </div>
         `;
     }).join('');
 }
 
-// Update positions
+// ==================== Positions Update Functions ====================
+
+/**
+ * Update positions table
+ */
 async function updatePositions() {
     const data = await fetchAPI('/positions');
     if (!data) return;
 
     const openPositions = document.getElementById('openPositions');
-    openPositions.textContent = data.count || 0;
+    if (openPositions) openPositions.textContent = data.count || 0;
 
     const tbody = document.getElementById('positionsBody');
+    if (!tbody) return;
+
     if (data.positions && data.positions.length > 0) {
-        // Group positions by symbol for better visibility
+        // Group positions by symbol
         const symbolGroups = {};
         data.positions.forEach(pos => {
             if (!symbolGroups[pos.symbol]) {
@@ -301,24 +371,20 @@ async function updatePositions() {
             symbolGroups[pos.symbol].push(pos);
         });
         
-        // Color code symbols
-        const symbolColors = {
-            'XAUUSD': '#FFD700',
-            'BTCUSD': '#F7931A',
-            'EURUSD': '#4A90E2',
-            'GBPUSD': '#7ED321',
-            'USDJPY': '#BD10E0',
-        };
-        
         let html = '';
         Object.keys(symbolGroups).sort().forEach(symbol => {
             const positions = symbolGroups[symbol];
-            const color = symbolColors[symbol] || '#50E3C2';
+            const color = getSymbolColor(symbol);
             
             positions.forEach((pos, idx) => {
                 if (idx === 0 && positions.length > 1) {
-                    // Add a visual separator for first position in group
-                    html += `<tr style="background: ${color}08;"><td colspan="10" style="padding: 8px; font-weight: 600; color: ${color}; border-bottom: 2px solid ${color}33;">📊 ${symbol} (${positions.length} position${positions.length > 1 ? 's' : ''})</td></tr>`;
+                    html += `
+                        <tr style="background: ${color}15;">
+                            <td colspan="10" style="padding: 12px; font-weight: 700; color: ${color}; border-bottom: 2px solid ${color}66;">
+                                📊 ${symbol} (${positions.length} position${positions.length > 1 ? 's' : ''})
+                            </td>
+                        </tr>
+                    `;
                 }
                 html += `
                     <tr>
@@ -326,7 +392,7 @@ async function updatePositions() {
                         <td><strong style="color: ${color};">${pos.symbol}</strong></td>
                         <td>${pos.order_type}</td>
                         <td>${pos.volume}</td>
-                        <td>${pos.entry_price.toFixed(5)}</td>
+                        <td>${pos.entry_price ? pos.entry_price.toFixed(5) : '-'}</td>
                         <td>${pos.current_price ? pos.current_price.toFixed(5) : '-'}</td>
                         <td class="${(pos.profit || 0) >= 0 ? 'positive' : 'negative'}">${formatCurrency(pos.profit || 0)}</td>
                         <td>${pos.stop_loss ? pos.stop_loss.toFixed(5) : '-'}</td>
@@ -343,31 +409,28 @@ async function updatePositions() {
     }
 }
 
-// Update trades
+// ==================== Trades Update Functions ====================
+
+/**
+ * Update trades table
+ */
 async function updateTrades() {
     const data = await fetchAPI('/trades?limit=50');
     if (!data) return;
 
     const tbody = document.getElementById('tradesBody');
+    if (!tbody) return;
+
     if (data.trades && data.trades.length > 0) {
-        // Color code symbols
-        const symbolColors = {
-            'XAUUSD': '#FFD700',
-            'BTCUSD': '#F7931A',
-            'EURUSD': '#4A90E2',
-            'GBPUSD': '#7ED321',
-            'USDJPY': '#BD10E0',
-        };
-        
         tbody.innerHTML = data.trades.map(trade => {
-            const color = symbolColors[trade.symbol] || '#50E3C2';
+            const color = getSymbolColor(trade.symbol);
             return `
                 <tr>
                     <td>${trade.ticket}</td>
                     <td><strong style="color: ${color};">${trade.symbol}</strong></td>
                     <td>${trade.order_type}</td>
                     <td>${trade.volume}</td>
-                    <td>${trade.entry_price.toFixed(5)}</td>
+                    <td>${trade.entry_price ? trade.entry_price.toFixed(5) : '-'}</td>
                     <td>${trade.exit_price ? trade.exit_price.toFixed(5) : '-'}</td>
                     <td class="${(trade.profit || 0) >= 0 ? 'positive' : 'negative'}">${formatCurrency(trade.profit || 0)}</td>
                     <td>${formatDate(trade.entry_time)}</td>
@@ -380,23 +443,22 @@ async function updateTrades() {
     }
 }
 
-// Update daily performance chart
+// ==================== Chart Update Functions ====================
+
+/**
+ * Update daily performance chart
+ */
 function updateDailyChart(dailyMetrics) {
     const ctx = document.getElementById('dailyChart');
-    if (!ctx) return;
-    
-    if (!dailyMetrics || dailyMetrics.length === 0) {
-        return;
-    }
+    if (!ctx || !dailyMetrics || dailyMetrics.length === 0) return;
 
     const labels = dailyMetrics.map(m => {
         if (!m.date) return 'Unknown';
         try {
-            // Handle both string dates and ISO format
             const date = m.date instanceof Date ? m.date : new Date(m.date);
-            return date.toLocaleDateString();
+            return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
         } catch (e) {
-            return m.date; // Return as-is if parsing fails
+            return m.date;
         }
     }).reverse();
 
@@ -418,6 +480,7 @@ function updateDailyChart(dailyMetrics) {
                     borderColor: 'rgb(16, 185, 129)',
                     backgroundColor: 'rgba(16, 185, 129, 0.1)',
                     tension: 0.4,
+                    fill: true,
                     yAxisID: 'y'
                 },
                 {
@@ -426,6 +489,7 @@ function updateDailyChart(dailyMetrics) {
                     borderColor: 'rgb(102, 126, 234)',
                     backgroundColor: 'rgba(102, 126, 234, 0.1)',
                     tension: 0.4,
+                    fill: true,
                     yAxisID: 'y1'
                 }
             ]
@@ -437,6 +501,10 @@ function updateDailyChart(dailyMetrics) {
                 legend: {
                     display: true,
                     position: 'top'
+                },
+                tooltip: {
+                    mode: 'index',
+                    intersect: false
                 }
             },
             scales: {
@@ -466,7 +534,9 @@ function updateDailyChart(dailyMetrics) {
     });
 }
 
-// Update profit distribution chart
+/**
+ * Update profit distribution chart
+ */
 function updateProfitChart(stats) {
     const ctx = document.getElementById('profitChart');
     if (!ctx) return;
@@ -489,7 +559,7 @@ function updateProfitChart(stats) {
             datasets: [{
                 data: data,
                 backgroundColor: colors,
-                borderWidth: 2,
+                borderWidth: 3,
                 borderColor: '#fff'
             }]
         },
@@ -500,35 +570,59 @@ function updateProfitChart(stats) {
                 legend: {
                     display: true,
                     position: 'bottom'
+                },
+                tooltip: {
+                    callbacks: {
+                        label: function(context) {
+                            const total = context.dataset.data.reduce((a, b) => a + b, 0);
+                            const percentage = total > 0 ? ((context.parsed / total) * 100).toFixed(1) : 0;
+                            return `${context.label}: ${context.parsed} (${percentage}%)`;
+                        }
+                    }
                 }
             }
         }
     });
 }
 
-// Main update function
+// ==================== Main Update Function ====================
+
+/**
+ * Update all dashboard data
+ */
 async function updateDashboard() {
-    await Promise.all([
-        updateStatus(),
-        updatePerformance(),
-        updatePositions(),
-        updateTrades()
-    ]);
+    try {
+        await Promise.all([
+            updateStatus(),
+            updatePerformance(),
+            updatePositions(),
+            updateTrades()
+        ]);
+    } catch (error) {
+        console.error('Error updating dashboard:', error);
+    }
 }
 
-// Initialize dashboard
+// ==================== Initialization ====================
+
+/**
+ * Initialize dashboard
+ */
 async function initDashboard() {
-    console.log('Initializing dashboard...');
+    console.log('🚀 Initializing dashboard...');
     
-    // Initial load
-    await updateDashboard();
+    try {
+        // Initial load
+        await updateDashboard();
 
-    // Set up periodic updates
-    setInterval(updateDashboard, UPDATE_INTERVAL);
+        // Set up periodic updates
+        setInterval(updateDashboard, UPDATE_INTERVAL);
 
-    console.log('Dashboard initialized. Updating every', UPDATE_INTERVAL / 1000, 'seconds');
+        console.log(`✅ Dashboard initialized. Updating every ${UPDATE_INTERVAL / 1000} seconds`);
+    } catch (error) {
+        console.error('❌ Error initializing dashboard:', error);
+    }
 }
 
 // Start when page loads
 window.addEventListener('load', initDashboard);
-

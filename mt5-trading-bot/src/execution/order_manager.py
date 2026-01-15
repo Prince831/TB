@@ -2,7 +2,12 @@
 Order Manager
 Handles order execution and position management
 """
-import MetaTrader5 as mt5
+try:
+    import MetaTrader5 as mt5  # pyright: ignore[reportMissingImports]
+    MT5_AVAILABLE = True
+except ImportError:
+    mt5 = None
+    MT5_AVAILABLE = False
 from typing import Dict, Optional
 from datetime import datetime
 
@@ -154,11 +159,21 @@ class OrderManager:
         if not self.connector.is_connected():
             return {'success': False, 'error': 'Not connected to MT5'}
         
-        positions = mt5.positions_get(ticket=ticket)
-        if positions is None or len(positions) == 0:
+        # Get all positions and find the one with matching ticket
+        # Note: mt5.positions_get() does not accept ticket parameter
+        all_positions = mt5.positions_get()
+        if all_positions is None:
+            return {'success': False, 'error': f'Failed to get positions. Error: {mt5.last_error()}'}
+        
+        position = None
+        for pos in all_positions:
+            if pos.ticket == ticket:
+                position = pos
+                break
+        
+        if position is None:
             return {'success': False, 'error': f'Position {ticket} not found'}
         
-        position = positions[0]
         symbol = position.symbol
         volume = position.volume
         
@@ -251,11 +266,20 @@ class OrderManager:
         if not self.connector.is_connected():
             return {'success': False, 'error': 'Not connected to MT5'}
         
-        positions = mt5.positions_get(ticket=ticket)
-        if positions is None or len(positions) == 0:
-            return {'success': False, 'error': f'Position {ticket} not found'}
+        # Get all positions and find the one with matching ticket
+        # Note: mt5.positions_get() does not accept ticket parameter
+        all_positions = mt5.positions_get()
+        if all_positions is None:
+            return {'success': False, 'error': f'Failed to get positions. Error: {mt5.last_error()}'}
         
-        position = positions[0]
+        position = None
+        for pos in all_positions:
+            if pos.ticket == ticket:
+                position = pos
+                break
+        
+        if position is None:
+            return {'success': False, 'error': f'Position {ticket} not found'}
         
         request = {
             "action": mt5.TRADE_ACTION_SLTP,

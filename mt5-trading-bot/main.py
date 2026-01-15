@@ -787,40 +787,58 @@ class TradingBot:
             
             # Log trade to database
             try:
-                # Get position details from MT5
-                positions_after = mt5.positions_get(ticket=order_ticket)
-                if positions_after and len(positions_after) > 0:
-                    pos = positions_after[0]
-                    # Log to trades table (as open trade, exit will be updated when closed)
-                    self.db.add_trade({
-                        'ticket': order_ticket,
-                        'symbol': trading_symbol,
-                        'order_type': signal_type,
-                        'volume': lot_size,
-                        'entry_price': entry_price,
-                        'stop_loss': stop_loss,
-                        'take_profit': take_profit,
-                        'profit': 0,  # Will be updated when closed
-                        'entry_time': datetime.now(),
-                        'comment': order_comment,
-                        'magic_number': self.order_manager.magic_number
-                    })
-                    # Also track as open position
-                    self.db.update_position({
-                        'ticket': order_ticket,
-                        'symbol': trading_symbol,
-                        'order_type': signal_type,
-                        'volume': lot_size,
-                        'entry_price': entry_price,
-                        'current_price': entry_price,
-                        'stop_loss': stop_loss,
-                        'take_profit': take_profit,
-                        'profit': 0,
-                        'entry_time': datetime.now(),
-                        'comment': order_comment,
-                        'magic_number': self.order_manager.magic_number
-                    })
-                    self.logger.debug(f"Trade logged to database: ticket {order_ticket}")
+                # Note: result.get('order') returns the order/deal ticket
+                # After execution, we can try to find the position, but if not found immediately,
+                # we still log the trade with the values we have
+                position_ticket = order_ticket
+                
+                # Try to get position details from MT5 to get the actual position ticket
+                # Note: mt5.positions_get() does not accept ticket parameter
+                # Get all positions and find the one matching our order (by magic number and symbol)
+                all_positions = mt5.positions_get(symbol=trading_symbol)
+                pos = None
+                if all_positions:
+                    # Find position with matching magic number (most reliable way to match)
+                    for position in all_positions:
+                        if position.magic == self.order_manager.magic_number:
+                            # Get the most recent position (highest ticket) if multiple exist
+                            if pos is None or position.ticket > pos.ticket:
+                                pos = position
+                    
+                    # If found, use the position ticket (more accurate)
+                    if pos:
+                        position_ticket = pos.ticket
+                
+                # Log to trades table (as open trade, exit will be updated when closed)
+                self.db.add_trade({
+                    'ticket': position_ticket,
+                    'symbol': trading_symbol,
+                    'order_type': signal_type,
+                    'volume': lot_size,
+                    'entry_price': entry_price,
+                    'stop_loss': stop_loss,
+                    'take_profit': take_profit,
+                    'profit': 0,  # Will be updated when closed
+                    'entry_time': datetime.now(),
+                    'comment': order_comment,
+                    'magic_number': self.order_manager.magic_number
+                })
+                # Also track as open position
+                self.db.update_position({
+                    'ticket': position_ticket,
+                    'symbol': trading_symbol,
+                    'order_type': signal_type,
+                    'volume': lot_size,
+                    'entry_price': entry_price,
+                    'current_price': entry_price,
+                    'stop_loss': stop_loss,
+                    'take_profit': take_profit,
+                    'profit': 0,
+                    'entry_time': datetime.now(),
+                    'comment': order_comment,
+                    'magic_number': self.order_manager.magic_number
+                })
+                self.logger.debug(f"Trade logged to database: ticket {position_ticket}")
             except Exception as e:
                 self.logger.warning(f"Failed to log trade to database: {e}")
         else:

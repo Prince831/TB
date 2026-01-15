@@ -8,8 +8,9 @@ import sys
 import subprocess
 import platform
 import os
+import json
 from datetime import datetime, timedelta
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Tuple
 
 # Try to import CORS (optional)
 try:
@@ -38,10 +39,10 @@ except ImportError:
     pass
 
 # Determine template and static folders
-base_dir = Path(__file__).parent.parent.parent
+BASE_DIR = Path(__file__).parent.parent.parent
 app = Flask(__name__, 
-            template_folder=str(base_dir / 'templates'),
-            static_folder=str(base_dir / 'static'))
+            template_folder=str(BASE_DIR / 'templates'),
+            static_folder=str(BASE_DIR / 'static'))
 
 if CORS_AVAILABLE:
     CORS(app)  # Enable CORS for API requests
@@ -60,7 +61,92 @@ bot_status = {
 }
 
 
-def format_date_for_json(date_value):
+# ==================== Helper Functions ====================
+
+def get_config_path() -> Path:
+    """Get the broker config path"""
+    return BASE_DIR / 'config' / 'broker_config.json'
+
+
+def load_broker_config() -> Dict[str, Any]:
+    """Load broker configuration from file
+    
+    Returns:
+        Dictionary with broker config, or empty dict if not found
+    """
+    config_path = get_config_path()
+    if not config_path.exists():
+        return {}
+    
+    try:
+        with open(config_path, 'r') as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def get_symbols_and_timeframe() -> Tuple[str, list, str]:
+    """Get symbols and timeframe from config
+    
+    Returns:
+        Tuple of (primary_symbol, symbols_list, timeframe)
+    """
+    broker_config = load_broker_config()
+    
+    symbols_config = broker_config.get('symbols', None)
+    if symbols_config and isinstance(symbols_config, list) and len(symbols_config) > 0:
+        symbols = symbols_config
+        symbol = symbols[0]  # Use first for display
+    else:
+        symbol = broker_config.get('symbol', 'EURUSD')
+        symbols = [symbol]
+    
+    timeframe = broker_config.get('timeframe', 'M15')
+    
+    return symbol, symbols, timeframe
+
+
+def create_mt5_connector() -> Optional[Any]:
+    """Create and return an MT5Connector instance if available
+    
+    Returns:
+        MT5Connector instance or None if not available
+    """
+    if not MT5Connector:
+        return None
+    
+    try:
+        sys.path.insert(0, str(BASE_DIR / 'src'))
+        from utils.logger import TradingLogger
+        logger = TradingLogger("DashboardAPI")
+        config_path = get_config_path()
+        return MT5Connector(str(config_path), logger)
+    except Exception:
+        return None
+
+
+def get_mt5_connection_info() -> Tuple[bool, Optional[Dict[str, Any]]]:
+    """Get MT5 connection status and account info
+    
+    Returns:
+        Tuple of (is_connected, account_info)
+    """
+    connector = create_mt5_connector()
+    if not connector:
+        return False, None
+    
+    try:
+        if connector.is_connected() or connector.connect():
+            account_info = connector.get_account_info()
+            connector.disconnect()
+            return True, account_info
+        else:
+            return False, None
+    except Exception:
+        return False, None
+
+
+def format_date_for_json(date_value) -> Optional[str]:
     """Helper function to convert date/datetime to ISO format string
     
     Handles both datetime objects and strings (from SQLite)
@@ -79,6 +165,66 @@ def format_date_for_json(date_value):
         return str(date_value)
 
 
+def convert_mt5_position_to_api_format(pos: Dict[str, Any]) -> Dict[str, Any]:
+    """Convert MT5 position dictionary to API format
+    
+    Args:
+        pos: Position dict from MT5 connector
+        
+    Returns:
+        Formatted position dict for API response
+    """
+    pos_type = pos.get('type', 0)
+    order_type = 'BUY' if pos_type == 0 else 'SELL'
+    
+    return {
+        'ticket': pos.get('ticket'),
+        'symbol': pos.get('symbol'),
+        'order_type': order_type,
+        'volume': pos.get('volume', 0),
+        'entry_price': pos.get('price_open', 0),
+        'current_price': pos.get('price_current', 0),
+        'stop_loss': pos.get('sl', 0),
+        'take_profit': pos.get('tp', 0),
+        'profit': pos.get('profit', 0),
+        'swap': pos.get('swap', 0),
+        'entry_time': format_date_for_json(
+            datetime.fromtimestamp(pos.get('time', 0)) if pos.get('time') else datetime.now()
+        ),
+        'comment': pos.get('comment', ''),
+        'magic_number': pos.get('magic', 0)
+    }
+
+
+def convert_db_position_to_api_format(pos: Dict[str, Any]) -> Dict[str, Any]:
+    """Convert database position to API format
+    
+    Args:
+        pos: Position dict from database
+        
+    Returns:
+        Formatted position dict for API response
+    """
+    return {
+        'id': pos.get('id'),
+        'ticket': pos.get('ticket'),
+        'symbol': pos.get('symbol'),
+        'order_type': pos.get('order_type'),
+        'volume': pos.get('volume'),
+        'entry_price': pos.get('entry_price'),
+        'current_price': pos.get('current_price'),
+        'stop_loss': pos.get('stop_loss'),
+        'take_profit': pos.get('take_profit'),
+        'profit': pos.get('profit'),
+        'swap': pos.get('swap'),
+        'entry_time': format_date_for_json(pos.get('entry_time')),
+        'comment': pos.get('comment'),
+        'magic_number': pos.get('magic_number')
+    }
+
+
+# ==================== Routes ====================
+
 @app.route('/')
 def index():
     """Serve the main dashboard page"""
@@ -89,53 +235,8 @@ def index():
 def get_status():
     """Get bot status"""
     try:
-        # Load actual config to get symbol(s) and timeframe
-        base_dir = Path(__file__).parent.parent.parent
-        config_path = base_dir / 'config' / 'broker_config.json'
-        symbol = 'EURUSD'
-        symbols = ['EURUSD']
-        timeframe = 'M15'
-        
-        try:
-            import json
-            if config_path.exists():
-                with open(config_path, 'r') as f:
-                    broker_config = json.load(f)
-                    # Support both single symbol and multiple symbols
-                    symbols_config = broker_config.get('symbols', None)
-                    if symbols_config and isinstance(symbols_config, list) and len(symbols_config) > 0:
-                        symbols = symbols_config
-                        symbol = symbols[0]  # Use first for display
-                    else:
-                        symbol = broker_config.get('symbol', 'EURUSD')
-                        symbols = [symbol]
-                    timeframe = broker_config.get('timeframe', 'M15')
-        except Exception:
-            pass  # Use defaults if config can't be read
-        
-        # Try to check MT5 connection status (without disconnecting immediately)
-        mt5_connected = False
-        account_info = None
-        
-        if MT5Connector:
-            try:
-                sys.path.insert(0, str(base_dir / 'src'))
-                from utils.logger import TradingLogger
-                logger = TradingLogger("DashboardAPI")
-                connector = MT5Connector(str(config_path), logger)
-                
-                # Check connection without forcing disconnect
-                # Only connect if not already connected, and check quickly
-                if connector.is_connected() or connector.connect():
-                    mt5_connected = True
-                    account_info = connector.get_account_info()
-                    # Disconnect only after getting info
-                    connector.disconnect()
-                else:
-                    mt5_connected = False
-            except Exception as e:
-                # MT5 not available or not configured
-                mt5_connected = False
+        symbol, symbols, timeframe = get_symbols_and_timeframe()
+        mt5_connected, account_info = get_mt5_connection_info()
         
         # Check if process is still running
         process = bot_status.get('process')
@@ -151,9 +252,9 @@ def get_status():
         status = {
             'bot_running': is_running,
             'mt5_connected': mt5_connected,
-            'symbol': symbol,  # Primary symbol (for backward compatibility)
-            'symbols': symbols,  # All symbols being monitored
-            'timeframe': timeframe,  # Use actual config value
+            'symbol': symbol,
+            'symbols': symbols,
+            'timeframe': timeframe,
             'last_update': bot_status.get('last_update'),
             'account_info': account_info,
             'timestamp': datetime.now().isoformat()
@@ -225,78 +326,31 @@ def get_positions():
     try:
         symbol = request.args.get('symbol', None)
         positions_list = []
-        data_source = 'database'  # Track where data came from
+        data_source = 'database'
         
         # Try to get positions directly from MT5 for accuracy
-        if MT5Connector:
+        connector = create_mt5_connector()
+        if connector:
             try:
-                base_dir = Path(__file__).parent.parent.parent
-                config_path = base_dir / 'config' / 'broker_config.json'
-                sys.path.insert(0, str(base_dir / 'src'))
-                from utils.logger import TradingLogger
-                logger = TradingLogger("DashboardAPI")
-                connector = MT5Connector(str(config_path), logger)
-                
                 if connector.is_connected() or connector.connect():
-                    # Get positions directly from MT5
                     mt5_positions = connector.get_positions(symbol=symbol)
                     
                     if mt5_positions:
-                        # Convert MT5 positions to API format
-                        # Note: MT5 connector returns dict with 'type' field (0=BUY, 1=SELL)
-                        # Note: Connector's _position_to_dict doesn't include sl/tp/magic,
-                        # so we'll use 0 as defaults (same as main.py does)
-                        for pos in mt5_positions:
-                            # Convert position type: 0 = BUY, 1 = SELL (mt5.POSITION_TYPE_BUY = 0)
-                            pos_type = pos.get('type', 0)
-                            order_type = 'BUY' if pos_type == 0 else 'SELL'
-                            
-                            positions_list.append({
-                                'ticket': pos.get('ticket'),
-                                'symbol': pos.get('symbol'),
-                                'order_type': order_type,
-                                'volume': pos.get('volume', 0),
-                                'entry_price': pos.get('price_open', 0),
-                                'current_price': pos.get('price_current', 0),
-                                'stop_loss': pos.get('sl', 0),  # Default to 0 if not in connector dict
-                                'take_profit': pos.get('tp', 0),  # Default to 0 if not in connector dict
-                                'profit': pos.get('profit', 0),
-                                'swap': pos.get('swap', 0),
-                                'entry_time': format_date_for_json(datetime.fromtimestamp(pos.get('time', 0)) if pos.get('time') else datetime.now()),
-                                'comment': pos.get('comment', ''),
-                                'magic_number': pos.get('magic', 0)  # Default to 0 if not in connector dict
-                            })
+                        positions_list = [convert_mt5_position_to_api_format(pos) for pos in mt5_positions]
                         data_source = 'mt5'
                     connector.disconnect()
-            except Exception as e:
-                # If MT5 fetch fails, fall back to database
-                pass
+            except Exception:
+                pass  # Fall back to database if MT5 fetch fails
         
         # Fall back to database if MT5 not available or failed
         if data_source == 'database':
             db_positions = db.get_open_positions(symbol=symbol)
-            for pos in db_positions:
-                positions_list.append({
-                    'id': pos.get('id'),
-                    'ticket': pos.get('ticket'),
-                    'symbol': pos.get('symbol'),
-                    'order_type': pos.get('order_type'),
-                    'volume': pos.get('volume'),
-                    'entry_price': pos.get('entry_price'),
-                    'current_price': pos.get('current_price'),
-                    'stop_loss': pos.get('stop_loss'),
-                    'take_profit': pos.get('take_profit'),
-                    'profit': pos.get('profit'),
-                    'swap': pos.get('swap'),
-                    'entry_time': format_date_for_json(pos.get('entry_time')),
-                    'comment': pos.get('comment'),
-                    'magic_number': pos.get('magic_number')
-                })
+            positions_list = [convert_db_position_to_api_format(pos) for pos in db_positions]
         
         return jsonify({
             'positions': positions_list,
             'count': len(positions_list),
-            'data_source': data_source,  # Indicate source: 'mt5' or 'database'
+            'data_source': data_source,
             'timestamp': datetime.now().isoformat()
         }), 200
     except Exception as e:
@@ -330,7 +384,6 @@ def get_performance():
                 if value is None:
                     serializable_stats[key] = 0 if key in ['total_trades', 'winning_trades', 'losing_trades', 'breakeven_trades'] else None
                 elif isinstance(value, (int, float)):
-                    # Convert to float to ensure JSON serialization
                     serializable_stats[key] = float(value) if value is not None else None
                 else:
                     serializable_stats[key] = value
@@ -381,10 +434,7 @@ def get_performance():
 def get_config():
     """Get bot configuration"""
     try:
-        import json
-        base_dir = Path(__file__).parent.parent.parent
-        trading_rules_path = base_dir / 'config' / 'trading_rules.json'
-        broker_config_path = base_dir / 'config' / 'broker_config.json'
+        trading_rules_path = BASE_DIR / 'config' / 'trading_rules.json'
         
         # Load trading rules
         config = {}
@@ -392,25 +442,7 @@ def get_config():
             with open(trading_rules_path, 'r') as f:
                 config = json.load(f)
         
-        # Load broker config for symbol(s) and timeframe
-        symbol = 'EURUSD'
-        symbols = ['EURUSD']
-        timeframe = 'M15'
-        if broker_config_path.exists():
-            try:
-                with open(broker_config_path, 'r') as f:
-                    broker_config = json.load(f)
-                    # Support both single symbol and multiple symbols
-                    symbols_config = broker_config.get('symbols', None)
-                    if symbols_config and isinstance(symbols_config, list) and len(symbols_config) > 0:
-                        symbols = symbols_config
-                        symbol = symbols[0]  # Use first for display
-                    else:
-                        symbol = broker_config.get('symbol', 'EURUSD')
-                        symbols = [symbol]
-                    timeframe = broker_config.get('timeframe', 'M15')
-            except Exception:
-                pass
+        symbol, symbols, timeframe = get_symbols_and_timeframe()
         
         # Don't expose sensitive information
         safe_config = {
@@ -421,9 +453,9 @@ def get_config():
             'take_profit_pips': config.get('take_profit_pips'),
             'max_open_positions': config.get('max_open_positions'),
             'check_interval_seconds': config.get('check_interval_seconds'),
-            'symbol': symbol,  # Primary symbol (for backward compatibility)
-            'symbols': symbols,  # All symbols being monitored
-            'timeframe': timeframe  # Use actual config value
+            'symbol': symbol,
+            'symbols': symbols,
+            'timeframe': timeframe
         }
         
         return jsonify(safe_config), 200
@@ -437,7 +469,6 @@ def start_bot():
     try:
         # Check if bot is already running
         if bot_status.get('running', False):
-            # Check if process is still alive
             process = bot_status.get('process')
             if process:
                 if process.poll() is None:  # Process is still running
@@ -452,9 +483,7 @@ def start_bot():
                     bot_status['process'] = None
                     bot_status['pid'] = None
         
-        # Get base directory
-        base_dir = Path(__file__).parent.parent.parent
-        main_script = base_dir / 'main.py'
+        main_script = BASE_DIR / 'main.py'
         
         if not main_script.exists():
             return jsonify({
@@ -465,7 +494,6 @@ def start_bot():
         # Determine Python command based on platform
         try:
             import shutil
-            # Try py launcher first on Windows, then python, then python3
             if platform.system() == 'Windows':
                 python_cmd = shutil.which('py') or shutil.which('python') or 'python'
             else:
@@ -475,12 +503,9 @@ def start_bot():
         
         # Start the bot process
         try:
-            # Start the bot as a subprocess
-            # Note: We don't use CREATE_NEW_PROCESS_GROUP because it makes termination harder
-            # Regular subprocess termination works fine with signal handlers
             process = subprocess.Popen(
                 [python_cmd, str(main_script)],
-                cwd=str(base_dir),
+                cwd=str(BASE_DIR),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE
             )
@@ -542,18 +567,12 @@ def stop_bot():
         if process.poll() is None:
             # Process is still running, terminate it gracefully
             try:
-                # Send SIGTERM (or equivalent) for graceful shutdown
-                # The bot's signal_handler will catch this and shutdown cleanly
                 process.terminate()
-                # Wait up to 10 seconds for graceful shutdown
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                # Force kill if it doesn't terminate gracefully
-                # Note: Process will be force killed, logging happens in bot's cleanup
                 process.kill()
                 process.wait()
             except Exception as e:
-                # Try to kill if terminate fails
                 try:
                     process.kill()
                     process.wait()
@@ -592,4 +611,3 @@ if __name__ == '__main__':
     print("Dashboard available at: http://localhost:5000")
     print("API endpoints available at: http://localhost:5000/api/*")
     app.run(debug=True, host='0.0.0.0', port=5000)
-
