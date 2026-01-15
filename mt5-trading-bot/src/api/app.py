@@ -611,7 +611,7 @@ def health_check():
 def get_market_sentiment():
     """Get market sentiment analysis from news"""
     try:
-        if not MarketNewsService or not SentimentAnalyzer:
+        if not MarketNewsService or not SentimentAnalyzer:  # type: ignore
             return jsonify({'error': 'Market sentiment module not available'}), 503
 
         broker_config = load_broker_config()
