@@ -72,13 +72,23 @@ class MT5Connector:
         """Initialize and connect to MT5 terminal"""
         # Initialize MT5
         mt5_path = self.config.get('path')
-        if not mt5.initialize(path=mt5_path):
-            error_msg = f"MT5 initialization failed. Error: {mt5.last_error()}"
-            if self.logger:
-                self.logger.error(error_msg)
-            else:
-                print(error_msg)
-            return False
+        if mt5_path is None or mt5_path == "":
+            # Try to initialize without path (auto-detect)
+            if not mt5.initialize():
+                error_msg = f"MT5 initialization failed. Error: {mt5.last_error()}"
+                if self.logger:
+                    self.logger.error(error_msg)
+                else:
+                    print(error_msg)
+                return False
+        else:
+            if not mt5.initialize(path=mt5_path):
+                error_msg = f"MT5 initialization failed. Error: {mt5.last_error()}"
+                if self.logger:
+                    self.logger.error(error_msg)
+                else:
+                    print(error_msg)
+                return False
         
         # Login if credentials provided
         login = self.config.get('login')

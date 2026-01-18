@@ -37,10 +37,69 @@
   "rules": [
     {
       "type": "technical",
-      "name": "Simple_Price_MA",
+      "name": "MACD_Crossover",
       "enabled": true,
       "params": {
-        "ma_period": 20
+        "fast_period": 12,
+        "slow_period": 26,
+        "signal_period": 9
+      }
+    },
+    {
+      "type": "technical",
+      "name": "Bollinger_Bands",
+      "enabled": true,
+      "params": {
+        "period": 20,
+        "std_dev": 2
+      }
+    },
+    {
+      "type": "technical",
+      "name": "RSI_Divergence",
+      "enabled": true,
+      "params": {
+        "period": 14,
+        "oversold": 30,
+        "overbought": 70
+      }
+    },
+    {
+      "type": "technical",
+      "name": "Stochastic_Oscillator",
+      "enabled": true,
+      "params": {
+        "k_period": 14,
+        "d_period": 3,
+        "overbought": 80,
+        "oversold": 20
+      }
+    },
+    {
+      "type": "technical",
+      "name": "Multi_Timeframe_MA",
+      "enabled": true,
+      "params": {
+        "fast_ma": 10,
+        "slow_ma": 21,
+        "trend_ma": 50
+      }
+    },
+    {
+      "type": "technical",
+      "name": "Volume_Confirmation",
+      "enabled": true,
+      "params": {
+        "volume_ma_period": 20
+      }
+    },
+    {
+      "type": "correlation",
+      "name": "Gold_EURUSD_Correlation",
+      "enabled": true,
+      "params": {
+        "correlation_period": 50,
+        "min_correlation": 0.3
       }
     },
     {
@@ -54,9 +113,12 @@
       "enabled": true
     },
     {
-      "type": "sentiment",
-      "name": "Sentiment_Filter",
-      "enabled": true
+      "type": "risk",
+      "name": "Consecutive_Loss_Limit",
+      "enabled": true,
+      "params": {
+        "max_consecutive_losses": 3
+      }
     }
   ]
 }

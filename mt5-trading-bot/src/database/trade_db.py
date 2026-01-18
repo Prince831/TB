@@ -179,47 +179,86 @@ class TradeDatabase:
         self.conn.commit()
         return cursor.rowcount > 0
     
-    def get_trades(self, symbol: Optional[str] = None, 
+    def get_trades(self, symbol: Optional[str] = None,
                    start_date: Optional[datetime] = None,
                    end_date: Optional[datetime] = None,
-                   limit: Optional[int] = None) -> List[Dict[str, Any]]:
+                   limit: Optional[int] = None,
+                   offset: Optional[int] = None) -> List[Dict[str, Any]]:
         """Get trades from database
-        
+
         Args:
             symbol: Filter by symbol (optional)
             start_date: Filter trades after this date (optional)
             end_date: Filter trades before this date (optional)
             limit: Maximum number of trades to return (optional)
-            
+            offset: Number of trades to skip (optional)
+
         Returns:
             List of trade dictionaries
         """
         cursor = self.conn.cursor()
         query = "SELECT * FROM trades WHERE 1=1"
         params = []
-        
+
         if symbol:
             query += " AND symbol = ?"
             params.append(symbol)
-        
+
         if start_date:
             query += " AND entry_time >= ?"
             params.append(start_date)
-        
+
         if end_date:
             query += " AND entry_time <= ?"
             params.append(end_date)
-        
+
         query += " ORDER BY entry_time DESC"
-        
+
         if limit:
             query += " LIMIT ?"
             params.append(limit)
-        
+
+        if offset:
+            query += " OFFSET ?"
+            params.append(offset)
+
         cursor.execute(query, params)
         rows = cursor.fetchall()
-        
+
         return [dict(row) for row in rows]
+
+    def get_trades_count(self, symbol: Optional[str] = None,
+                        start_date: Optional[datetime] = None,
+                        end_date: Optional[datetime] = None) -> int:
+        """Get total count of trades matching filters
+
+        Args:
+            symbol: Filter by symbol (optional)
+            start_date: Filter trades after this date (optional)
+            end_date: Filter trades before this date (optional)
+
+        Returns:
+            Total number of trades
+        """
+        cursor = self.conn.cursor()
+        query = "SELECT COUNT(*) as count FROM trades WHERE 1=1"
+        params = []
+
+        if symbol:
+            query += " AND symbol = ?"
+            params.append(symbol)
+
+        if start_date:
+            query += " AND entry_time >= ?"
+            params.append(start_date)
+
+        if end_date:
+            query += " AND entry_time <= ?"
+            params.append(end_date)
+
+        cursor.execute(query, params)
+        row = cursor.fetchone()
+        return row['count'] if row else 0
     
     def get_trade_statistics(self, symbol: Optional[str] = None,
                             start_date: Optional[datetime] = None,

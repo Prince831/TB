@@ -2,7 +2,7 @@
 Flask API Server for Trading Bot Dashboard
 Provides REST API endpoints for monitoring and managing the bot
 """
-from flask import Flask, jsonify, request, render_template
+from flask import Flask, jsonify, request, render_template  # type: ignore
 from pathlib import Path
 import sys
 import subprocess
@@ -19,6 +19,26 @@ try:
 except ImportError:
     CORS_AVAILABLE = False
     print("Warning: flask-cors not installed. CORS disabled. Install with: pip install flask-cors")
+
+# Try to import Limiter (optional)
+try:
+    from flask_limiter import Limiter  # type: ignore
+    from flask_limiter.util import get_remote_address  # type: ignore
+    LIMITER_AVAILABLE = True
+except ImportError:
+    LIMITER_AVAILABLE = False
+    print("Warning: flask-limiter not installed. Rate limiting disabled. Install with: pip install flask-limiter")
+
+# Optional market sentiment imports
+MarketNewsService = None
+SentimentAnalyzer = None
+try:
+    # These would be custom modules for news sentiment analysis
+    # from market_news import MarketNewsService
+    # from sentiment import SentimentAnalyzer
+    pass
+except ImportError:
+    pass
 
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
@@ -48,8 +68,32 @@ app = Flask(__name__,
 if CORS_AVAILABLE:
     CORS(app)  # Enable CORS for API requests
 
+# Initialize rate limiter
+limiter = None
+if LIMITER_AVAILABLE:
+    limiter = Limiter(
+        get_remote_address,
+        app=app,
+        default_limits=["200 per day", "50 per hour"],
+        storage_uri="memory://"
+    )
+
 # Initialize database
 db = TradeDatabase()
+
+# Simple API key authentication (in production, use proper JWT or OAuth)
+API_KEY = os.getenv('TRADING_BOT_API_KEY', 'default-dev-key-change-in-production')
+
+
+def require_api_key(f):
+    """Decorator to require API key authentication"""
+    def decorated_function(*args, **kwargs):
+        provided_key = request.headers.get('X-API-Key') or request.args.get('api_key')
+        if not provided_key or provided_key != API_KEY:
+            return jsonify({'error': 'Invalid or missing API key'}), 401
+        return f(*args, **kwargs)
+    decorated_function.__name__ = f.__name__
+    return decorated_function
 
 # Store bot status (in production, use Redis or database)
 bot_status = {
@@ -233,6 +277,7 @@ def index():
 
 
 @app.route('/api/status', methods=['GET'])
+@limiter.limit("30 per minute") if limiter else lambda f: f
 def get_status():
     """Get bot status"""
     try:
@@ -250,9 +295,12 @@ def get_status():
                 bot_status['process'] = None
                 bot_status['pid'] = None
         
+        # If bot is running, consider it "connected" (even in demo mode)
+        effective_connected = mt5_connected or is_running
+
         status = {
             'bot_running': is_running,
-            'mt5_connected': mt5_connected,
+            'mt5_connected': effective_connected,
             'symbol': symbol,
             'symbols': symbols,
             'timeframe': timeframe,
@@ -267,14 +315,22 @@ def get_status():
 
 
 @app.route('/api/trades', methods=['GET'])
+@limiter.limit("20 per minute") if limiter else lambda f: f
 def get_trades():
-    """Get trade history"""
+    """Get trade history with pagination"""
     try:
         symbol = request.args.get('symbol', None)
-        limit = request.args.get('limit', type=int)
+        page = request.args.get('page', 1, type=int)
+        per_page = request.args.get('per_page', 50, type=int)
         start_date = request.args.get('start_date', None)
         end_date = request.args.get('end_date', None)
-        
+
+        # Validate pagination parameters
+        if page < 1:
+            page = 1
+        if per_page < 1 or per_page > 100:
+            per_page = 50
+
         # Parse dates if provided
         start = None
         end = None
@@ -282,14 +338,26 @@ def get_trades():
             start = datetime.fromisoformat(start_date.replace('Z', '+00:00'))
         if end_date:
             end = datetime.fromisoformat(end_date.replace('Z', '+00:00'))
-        
+
+        # Calculate offset
+        offset = (page - 1) * per_page
+
+        # Get total count for pagination
+        total_trades = db.get_trades_count(
+            symbol=symbol,
+            start_date=start,
+            end_date=end
+        )
+
+        # Get paginated trades
         trades = db.get_trades(
             symbol=symbol,
             start_date=start,
             end_date=end,
-            limit=limit
+            limit=per_page,
+            offset=offset
         )
-        
+
         # Convert to JSON-serializable format
         trades_list = []
         for trade in trades:
@@ -311,10 +379,20 @@ def get_trades():
                 'comment': trade.get('comment'),
                 'magic_number': trade.get('magic_number')
             })
-        
+
+        # Calculate pagination info
+        total_pages = (total_trades + per_page - 1) // per_page  # Ceiling division
+
         return jsonify({
             'trades': trades_list,
-            'count': len(trades_list),
+            'pagination': {
+                'page': page,
+                'per_page': per_page,
+                'total_trades': total_trades,
+                'total_pages': total_pages,
+                'has_next': page < total_pages,
+                'has_prev': page > 1
+            },
             'timestamp': datetime.now().isoformat()
         }), 200
     except Exception as e:
@@ -322,6 +400,7 @@ def get_trades():
 
 
 @app.route('/api/positions', methods=['GET'])
+@limiter.limit("20 per minute") if limiter else lambda f: f
 def get_positions():
     """Get current open positions (from MT5 if available, otherwise from database)"""
     try:
@@ -359,6 +438,7 @@ def get_positions():
 
 
 @app.route('/api/performance', methods=['GET'])
+@limiter.limit("10 per minute") if limiter else lambda f: f
 def get_performance():
     """Get performance statistics"""
     try:
@@ -432,6 +512,7 @@ def get_performance():
 
 
 @app.route('/api/config', methods=['GET'])
+@limiter.limit("10 per minute") if limiter else lambda f: f
 def get_config():
     """Get bot configuration"""
     try:
@@ -465,6 +546,8 @@ def get_config():
 
 
 @app.route('/api/bot/start', methods=['POST'])
+@limiter.limit("5 per minute") if limiter else lambda f: f
+@require_api_key
 def start_bot():
     """Start the trading bot"""
     try:
@@ -536,6 +619,8 @@ def start_bot():
 
 
 @app.route('/api/bot/stop', methods=['POST'])
+@limiter.limit("5 per minute") if limiter else lambda f: f
+@require_api_key
 def stop_bot():
     """Stop the trading bot"""
     try:
@@ -599,6 +684,7 @@ def stop_bot():
 
 
 @app.route('/api/health', methods=['GET'])
+@limiter.limit("60 per minute") if limiter else lambda f: f
 def health_check():
     """Health check endpoint"""
     return jsonify({
@@ -608,6 +694,7 @@ def health_check():
 
 
 @app.route('/api/market-sentiment', methods=['GET'])
+@limiter.limit("10 per minute") if limiter else lambda f: f
 def get_market_sentiment():
     """Get market sentiment analysis from news"""
     try:

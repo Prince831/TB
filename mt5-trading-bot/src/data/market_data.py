@@ -147,33 +147,57 @@ class MarketData:
         high_low = df['high'] - df['low']
         high_close = np.abs(df['high'] - df['close'].shift())
         low_close = np.abs(df['low'] - df['close'].shift())
-        
+
         ranges = pd.concat([high_low, high_close, low_close], axis=1)
         true_range = ranges.max(axis=1)
-        
+
         return true_range.rolling(window=period).mean()
+
+    def calculate_stochastic(self, df: pd.DataFrame, k_period: int = 14, d_period: int = 3) -> Dict[str, pd.Series]:
+        """Calculate Stochastic Oscillator"""
+        lowest_low = df['low'].rolling(window=k_period).min()
+        highest_high = df['high'].rolling(window=k_period).max()
+
+        k_percent = 100 * ((df['close'] - lowest_low) / (highest_high - lowest_low))
+        d_percent = k_percent.rolling(window=d_period).mean()
+
+        return {
+            'k': k_percent,
+            'd': d_percent
+        }
+
+    def calculate_volume_ma(self, df: pd.DataFrame, period: int = 20) -> pd.Series:
+        """Calculate Volume Moving Average"""
+        return df['tick_volume'].rolling(window=period).mean()
     
     def calculate_indicators(self, df: pd.DataFrame, indicators: Optional[Dict] = None) -> pd.DataFrame:
         """Calculate all technical indicators"""
         if indicators is None:
             # Default indicators
+            df['SMA_10'] = self.calculate_sma(df, 10)
             df['SMA_20'] = self.calculate_sma(df, 20)
+            df['SMA_21'] = self.calculate_sma(df, 21)
             df['SMA_50'] = self.calculate_sma(df, 50)
             df['EMA_12'] = self.calculate_ema(df, 12)
             df['EMA_26'] = self.calculate_ema(df, 26)
             df['RSI'] = self.calculate_rsi(df['close'], 14)
-            
+
             macd = self.calculate_macd(df)
             df['MACD'] = macd['macd']
             df['MACD_Signal'] = macd['signal']
             df['MACD_Histogram'] = macd['histogram']
-            
+
             bb = self.calculate_bollinger_bands(df)
             df['BB_Upper'] = bb['upper']
             df['BB_Middle'] = bb['middle']
             df['BB_Lower'] = bb['lower']
-            
+
+            stoch = self.calculate_stochastic(df)
+            df['Stoch_K'] = stoch['k']
+            df['Stoch_D'] = stoch['d']
+
             df['ATR'] = self.calculate_atr(df)
+            df['Volume_MA'] = self.calculate_volume_ma(df)
         else:
             # Custom indicators based on config
             if 'SMA' in indicators:

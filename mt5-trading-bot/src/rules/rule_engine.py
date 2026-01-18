@@ -141,17 +141,140 @@ class RuleEngine:
                             'reason': 'Bollinger Bands: Price touched upper band'
                         }
         
+        # RSI Divergence
+        elif rule_name == 'RSI_Divergence':
+            period = params.get('period', 14)
+            oversold = params.get('oversold', 30)
+            overbought = params.get('overbought', 70)
+
+            rsi_col = 'RSI' if 'RSI' in market_data.columns else None
+
+            if rsi_col and pd.notna(latest[rsi_col]):
+                rsi_value = latest[rsi_col]
+                prev_rsi = prev[rsi_col] if pd.notna(prev[rsi_col]) else rsi_value
+
+                # Check for divergence with price
+                price_trend = latest['close'] - prev['close']
+                rsi_trend = rsi_value - prev_rsi
+
+                # Bullish divergence: price falling, RSI rising
+                if price_trend < 0 and rsi_trend > 0 and rsi_value < oversold:
+                    return {
+                        'triggered': True,
+                        'action': 'buy',
+                        'reason': f'RSI Divergence: Bullish divergence at RSI {rsi_value:.2f}'
+                    }
+                # Bearish divergence: price rising, RSI falling
+                elif price_trend > 0 and rsi_trend < 0 and rsi_value > overbought:
+                    return {
+                        'triggered': True,
+                        'action': 'sell',
+                        'reason': f'RSI Divergence: Bearish divergence at RSI {rsi_value:.2f}'
+                    }
+
+        # Stochastic Oscillator
+        elif rule_name == 'Stochastic_Oscillator':
+            k_period = params.get('k_period', 14)
+            d_period = params.get('d_period', 3)
+            overbought = params.get('overbought', 80)
+            oversold = params.get('oversold', 20)
+
+            if 'Stoch_K' in market_data.columns and 'Stoch_D' in market_data.columns:
+                k_value = latest['Stoch_K']
+                d_value = latest['Stoch_D']
+                prev_k = prev['Stoch_K'] if pd.notna(prev['Stoch_K']) else k_value
+                prev_d = prev['Stoch_D'] if pd.notna(prev['Stoch_D']) else d_value
+
+                if pd.notna(k_value) and pd.notna(d_value):
+                    # Oversold crossover - buy
+                    if k_value < oversold and d_value < oversold and k_value > d_value and prev_k <= prev_d:
+                        return {
+                            'triggered': True,
+                            'action': 'buy',
+                            'reason': f'Stochastic: K%D crossover in oversold territory (K:{k_value:.2f}, D:{d_value:.2f})'
+                        }
+                    # Overbought crossover - sell
+                    elif k_value > overbought and d_value > overbought and k_value < d_value and prev_k >= prev_d:
+                        return {
+                            'triggered': True,
+                            'action': 'sell',
+                            'reason': f'Stochastic: K%D crossover in overbought territory (K:{k_value:.2f}, D:{d_value:.2f})'
+                        }
+
+        # Multi-Timeframe Moving Average
+        elif rule_name == 'Multi_Timeframe_MA':
+            fast_ma = params.get('fast_ma', 10)
+            slow_ma = params.get('slow_ma', 21)
+            trend_ma = params.get('trend_ma', 50)
+
+            fast_col = f'SMA_{fast_ma}'
+            slow_col = f'SMA_{slow_ma}'
+            trend_col = f'SMA_{trend_ma}'
+
+            if all(col in market_data.columns for col in [fast_col, slow_col, trend_col]):
+                fast_val = latest[fast_col]
+                slow_val = latest[slow_col]
+                trend_val = latest[trend_col]
+
+                if all(pd.notna(val) for val in [fast_val, slow_val, trend_val]):
+                    # Trend following: only trade in direction of long-term trend
+                    trend_up = trend_val < latest['close']  # Price above trend MA
+
+                    # Short-term signal
+                    fast_above_slow = fast_val > slow_val
+
+                    if trend_up and fast_above_slow:
+                        return {
+                            'triggered': True,
+                            'action': 'buy',
+                            'reason': f'Multi-MA: Bullish trend with fast MA above slow MA'
+                        }
+                    elif not trend_up and not fast_above_slow:
+                        return {
+                            'triggered': True,
+                            'action': 'sell',
+                            'reason': f'Multi-MA: Bearish trend with fast MA below slow MA'
+                        }
+
+        # Volume Confirmation
+        elif rule_name == 'Volume_Confirmation':
+            volume_ma_period = params.get('volume_ma_period', 20)
+            volume_ma_col = 'Volume_MA'
+
+            if volume_ma_col in market_data.columns and 'tick_volume' in market_data.columns:
+                current_volume = latest['tick_volume']
+                avg_volume = latest[volume_ma_col]
+
+                if pd.notna(current_volume) and pd.notna(avg_volume):
+                    # High volume confirmation (volume > average)
+                    volume_ratio = current_volume / avg_volume
+                    if volume_ratio > 1.2:  # 20% above average
+                        # Check price action for direction
+                        price_change = latest['close'] - prev['close']
+                        if price_change > 0:
+                            return {
+                                'triggered': True,
+                                'action': 'buy',
+                                'reason': f'Volume Confirmation: High volume on price increase ({volume_ratio:.2f}x average)'
+                            }
+                        elif price_change < 0:
+                            return {
+                                'triggered': True,
+                                'action': 'sell',
+                                'reason': f'Volume Confirmation: High volume on price decrease ({volume_ratio:.2f}x average)'
+                            }
+
         # Simple Price vs Moving Average (EASIEST RULE FOR TESTING)
         # SIMPLIFIED: Triggers when price is above/below MA (not just on crossovers)
         # This makes it much easier to test - will trigger immediately if price is above/below MA
         elif rule_name == 'Simple_Price_MA':
             ma_period = params.get('ma_period', 20)
             ma_col = f'SMA_{ma_period}' if f'SMA_{ma_period}' in market_data.columns else 'SMA_20'
-            
+
             if ma_col in market_data.columns:
                 price = latest['close']
                 ma_value = latest[ma_col]
-                
+
                 if pd.notna(ma_value):
                     # SIMPLIFIED VERSION: Just check if price is above or below MA
                     # This triggers more easily for testing (not just on crossovers)
@@ -169,7 +292,50 @@ class RuleEngine:
                         }
         
         return {'triggered': False, 'action': None, 'reason': 'Rule not triggered'}
-    
+
+    def evaluate_correlation_rule(self, rule: Dict, market_data: pd.DataFrame, correlation_data: Dict) -> Dict:
+        """Evaluate correlation-based rules"""
+        rule_name = rule.get('name', '')
+        params = rule.get('params', {})
+
+        if not correlation_data or len(correlation_data) < 2:
+            return {'triggered': False, 'action': None, 'reason': 'Insufficient correlation data'}
+
+        if rule_name == 'Gold_EURUSD_Correlation':
+            correlation_period = params.get('correlation_period', 50)
+            min_correlation = params.get('min_correlation', 0.3)
+
+            # Calculate correlation between XAUUSD and EURUSD
+            if 'XAUUSD' in correlation_data and 'EURUSD' in correlation_data:
+                xau_df = correlation_data['XAUUSD']
+                eur_df = correlation_data['EURUSD']
+
+                if len(xau_df) >= correlation_period and len(eur_df) >= correlation_period:
+                    # Get recent price data
+                    xau_prices = xau_df['close'].tail(correlation_period)
+                    eur_prices = eur_df['close'].tail(correlation_period)
+
+                    # Calculate correlation
+                    correlation = xau_prices.corr(eur_prices)
+
+                    if abs(correlation) >= min_correlation:
+                        # Strong correlation detected
+                        # Gold and EURUSD often move inversely when correlation is strong
+                        if correlation < -min_correlation:  # Negative correlation
+                            return {
+                                'triggered': True,
+                                'action': 'info',  # Just informational for now
+                                'reason': f'Strong negative correlation between XAUUSD and EURUSD: {correlation:.2f}'
+                            }
+                        elif correlation > min_correlation:  # Positive correlation
+                            return {
+                                'triggered': True,
+                                'action': 'info',
+                                'reason': f'Strong positive correlation between XAUUSD and EURUSD: {correlation:.2f}'
+                            }
+
+        return {'triggered': False, 'action': None, 'reason': 'Correlation rule not triggered'}
+
     def evaluate_risk_rule(self, rule: Dict, account_info: Dict, positions: List) -> Dict:
         """Evaluate risk management rules"""
         rule_name = rule.get('name', '')
@@ -197,6 +363,13 @@ class RuleEngine:
                     'action': 'hold',
                     'reason': f'Maximum positions reached: {len(positions)}'
                 }
+
+        elif rule_name == 'Consecutive_Loss_Limit':
+            max_consecutive_losses = rule.get('params', {}).get('max_consecutive_losses', 3)
+            # This would require tracking consecutive losses in the database
+            # For now, implement a simple version that checks recent trades
+            # In a real implementation, you'd track this in the database
+            return {'triggered': False, 'action': None, 'reason': 'Consecutive loss check not implemented'}
         
         return {'triggered': False, 'action': None, 'reason': 'Rule not triggered'}
     
@@ -211,8 +384,8 @@ class RuleEngine:
         
         return {'triggered': False, 'action': None, 'reason': 'Rule not triggered'}
     
-    def evaluate_rules(self, market_data: pd.DataFrame, account_info: Dict, 
-                       current_positions: List) -> Dict:
+    def evaluate_rules(self, market_data: pd.DataFrame, account_info: Dict,
+                       current_positions: List, correlation_data: Dict = None) -> Dict:
         """Evaluate all trading rules and generate signals
         
         Now supports multiple simultaneous rules. Rules are evaluated in order,
@@ -252,6 +425,8 @@ class RuleEngine:
                 result = self.evaluate_technical_rule(rule, market_data)
             elif rule_type == 'risk':
                 result = self.evaluate_risk_rule(rule, account_info, current_positions)
+            elif rule_type == 'correlation':
+                result = self.evaluate_correlation_rule(rule, market_data, correlation_data)
             elif rule_type == 'time':
                 result = self.evaluate_time_rule(rule)
             

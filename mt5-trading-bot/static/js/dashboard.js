@@ -189,7 +189,8 @@ async function startBot() {
         const response = await fetch(`${API_BASE}/bot/start`, {
             method: 'POST',
             headers: {
-                'Content-Type': 'application/json'
+                'Content-Type': 'application/json',
+                'X-API-Key': 'default-dev-key-change-in-production'  // In production, get from secure source
             }
         });
         
@@ -231,7 +232,8 @@ async function stopBot() {
         const response = await fetch(`${API_BASE}/bot/stop`, {
             method: 'POST',
             headers: {
-                'Content-Type': 'application/json'
+                'Content-Type': 'application/json',
+                'X-API-Key': 'default-dev-key-change-in-production'  // In production, get from secure source
             }
         });
         
@@ -412,14 +414,15 @@ async function updatePositions() {
 // ==================== Trades Update Functions ====================
 
 /**
- * Update trades table
+ * Update trades table with pagination
  */
-async function updateTrades() {
-    const data = await fetchAPI('/trades?limit=50');
+async function updateTrades(page = 1) {
+    const data = await fetchAPI(`/trades?page=${page}&per_page=50`);
     if (!data) return;
 
     const tbody = document.getElementById('tradesBody');
-    if (!tbody) return;
+    const tradesTable = document.getElementById('tradesTable');
+    if (!tbody || !tradesTable) return;
 
     if (data.trades && data.trades.length > 0) {
         tbody.innerHTML = data.trades.map(trade => {
@@ -438,12 +441,84 @@ async function updateTrades() {
                 </tr>
             `;
         }).join('');
+
+        // Add pagination controls if there are multiple pages
+        if (data.pagination && data.pagination.total_pages > 1) {
+            addPaginationControls(tradesTable, data.pagination, updateTrades);
+        } else {
+            removePaginationControls(tradesTable);
+        }
     } else {
         tbody.innerHTML = '<tr><td colspan="9" class="no-data">No trades yet</td></tr>';
+        removePaginationControls(tradesTable);
     }
 }
 
 // ==================== Chart Update Functions ====================
+
+/**
+ * Add pagination controls to a table
+ */
+function addPaginationControls(tableElement, pagination, updateFunction) {
+    // Remove existing pagination
+    removePaginationControls(tableElement);
+
+    const paginationDiv = document.createElement('div');
+    paginationDiv.className = 'pagination-controls';
+    paginationDiv.style.cssText = `
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 10px;
+        margin: 15px 0;
+        padding: 10px;
+        background: rgba(255,255,255,0.05);
+        border-radius: 8px;
+    `;
+
+    const { page, total_pages, has_prev, has_next } = pagination;
+
+    // Previous button
+    if (has_prev) {
+        const prevBtn = document.createElement('button');
+        prevBtn.textContent = '← Previous';
+        prevBtn.className = 'btn btn-secondary';
+        prevBtn.onclick = () => updateFunction(page - 1);
+        paginationDiv.appendChild(prevBtn);
+    }
+
+    // Page info
+    const pageInfo = document.createElement('span');
+    pageInfo.textContent = `Page ${page} of ${total_pages}`;
+    pageInfo.style.cssText = `
+        color: rgba(255,255,255,0.8);
+        font-weight: 500;
+        margin: 0 15px;
+    `;
+    paginationDiv.appendChild(pageInfo);
+
+    // Next button
+    if (has_next) {
+        const nextBtn = document.createElement('button');
+        nextBtn.textContent = 'Next →';
+        nextBtn.className = 'btn btn-secondary';
+        nextBtn.onclick = () => updateFunction(page + 1);
+        paginationDiv.appendChild(nextBtn);
+    }
+
+    // Insert after the table
+    tableElement.parentNode.insertBefore(paginationDiv, tableElement.nextSibling);
+}
+
+/**
+ * Remove pagination controls from a table
+ */
+function removePaginationControls(tableElement) {
+    const existingPagination = tableElement.parentNode.querySelector('.pagination-controls');
+    if (existingPagination) {
+        existingPagination.remove();
+    }
+}
 
 /**
  * Update daily performance chart
