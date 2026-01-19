@@ -385,7 +385,7 @@ class RuleEngine:
         return {'triggered': False, 'action': None, 'reason': 'Rule not triggered'}
     
     def evaluate_rules(self, market_data: pd.DataFrame, account_info: Dict,
-                       current_positions: List, correlation_data: Dict = None) -> Dict:
+                       current_positions: List, correlation_data: Dict = None, session: str = "Unknown") -> Dict:
         """Evaluate all trading rules and generate signals
         
         Now supports multiple simultaneous rules. Rules are evaluated in order,
@@ -483,6 +483,9 @@ class RuleEngine:
             signals['reason'] = '; '.join(signals['reasons'])
         elif not signals['reason'] and signals['rules_triggered']:
             signals['reason'] = signals['reasons'][0] if signals['reasons'] else ''
-        
+
+        # Include session information
+        signals['reason'] += f" (Session: {session})"
+
         return signals
 

@@ -313,13 +313,9 @@ header h1 {
 
 .chart-container h2 {
     margin-bottom: 24px;
-    color: #1e293b;
+    color: #667eea;
     font-size: 1.4rem;
     font-weight: 700;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
 }
 
 /* ==================== Section Styles ==================== */

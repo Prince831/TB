@@ -20,6 +20,11 @@ try:
 except ImportError as e:
     mt5 = None
     print(f"MetaTrader5 not available on this platform: {e}")
+
+try:
+    from twilio.rest import Client
+except ImportError:
+    Client = None
 from connection.mt5_connector import MT5Connector  # type: ignore
 from data.market_data import MarketData  # type: ignore
 from rules.risk_manager import RiskManager  # type: ignore
@@ -102,7 +107,11 @@ class TradingBot:
             self.symbols = [single_symbol]
             self.symbol = single_symbol
             self.logger.info(f"✓ Using single symbol mode: {self.symbol}")
-        self.timeframe = self.broker_config.get('timeframe', 'M15')
+        self.timeframes = self.broker_config.get('timeframes', ['M15'])
+        if isinstance(self.timeframes, str):
+            self.timeframes = [self.timeframes]
+        self.notifications = self.broker_config.get('notifications', {})
+        self.previous_session = None
         # Get check interval from config, default to 60 seconds
         self.check_interval = self.rules_config.get('check_interval_seconds', 60)
         
@@ -617,7 +626,8 @@ class TradingBot:
         
         self.running = True
         symbols_str = ', '.join(self.symbols) if len(self.symbols) > 1 else self.symbols[0]
-        self.logger.info(f"Bot started. Monitoring {symbols_str} on {self.timeframe} timeframe")
+        timeframes_str = ', '.join(self.timeframes) if len(self.timeframes) > 1 else self.timeframes[0]
+        self.logger.info(f"Bot started. Monitoring {symbols_str} on {timeframes_str} timeframe{'s' if len(self.timeframes) > 1 else ''}")
         self.logger.info(f"Check interval: {self.check_interval} seconds")
         self.logger.info("-" * 60)
         
@@ -657,36 +667,47 @@ class TradingBot:
                     self.logger.warning(f"Failed to get positions from MT5: {e}")
                     all_positions = []
 
-                # Process each symbol with real trading logic
-                for symbol in self.symbols:
-                    self.logger.info(f"\n--- Processing {symbol} ---")
+                # Get current trading session
+                session = self.get_current_session()
+                self.logger.info(f"Current trading session: {session}")
 
-                    # Get positions for this symbol
-                    positions = [p for p in all_positions if p.get('symbol') == symbol] if all_positions else []
-                    self.logger.info(f"Open positions for {symbol}: {len(positions)}")
-                    self.logger.info(f"Total open positions: {len(all_positions) if all_positions else 0}")
+                # Send notification if session changed to active session
+                if session != self.previous_session and session != "Off-hours":
+                    self.send_session_notification(session)
+                self.previous_session = session
 
-                    # Risk validation
-                    risk_validation = self.risk_manager.validate_trade(
-                        account_info, all_positions if all_positions else [], symbol
-                    )
+                # Process each symbol with real trading logic on all timeframes
+                for timeframe in self.timeframes:
+                    self.logger.info(f"\n--- Analyzing timeframe {timeframe} ---")
+                    for symbol in self.symbols:
+                        self.logger.info(f"  Processing {symbol} on {timeframe}")
 
-                    if not risk_validation['allowed']:
-                        self.logger.warning(f"Trade not allowed for {symbol}: {', '.join(risk_validation['reasons'])}")
-                        continue
+                        # Get positions for this symbol
+                        positions = [p for p in all_positions if p.get('symbol') == symbol] if all_positions else []
+                        self.logger.info(f"Open positions for {symbol}: {len(positions)}")
+                        self.logger.info(f"Total open positions: {len(all_positions) if all_positions else 0}")
 
-                    # Try to get real market data first
-                    df = None
-                    try:
-                        df = self.market_data.get_rates(symbol, self.timeframe, 1000)
-                        if df is not None and not df.empty:
-                            df = self.market_data.calculate_indicators(df)
-                            self.market_data_cache[symbol] = df
-                            self.logger.info(f"Successfully loaded real market data for {symbol}")
-                        else:
-                            raise Exception("No data returned")
-                    except Exception as e:
-                        self.logger.warning(f"Failed to get real market data for {symbol}: {e}")
+                        # Risk validation
+                        risk_validation = self.risk_manager.validate_trade(
+                            account_info, all_positions if all_positions else [], symbol
+                        )
+
+                        if not risk_validation['allowed']:
+                            self.logger.warning(f"Trade not allowed for {symbol}: {', '.join(risk_validation['reasons'])}")
+                            continue
+
+                        # Try to get real market data first
+                        df = None
+                        try:
+                            df = self.market_data.get_rates(symbol, timeframe, 1000)
+                            if df is not None and not df.empty:
+                                df = self.market_data.calculate_indicators(df)
+                                self.market_data_cache[(symbol, timeframe)] = df
+                                self.logger.info(f"Successfully loaded real market data for {symbol}")
+                            else:
+                                raise Exception("No data returned")
+                        except Exception as e:
+                            self.logger.warning(f"Failed to get real market data for {symbol}: {e}")
                         # Create synthetic market data for rule evaluation
                         import numpy as np
                         dates = pd.date_range(end=pd.Timestamp.now(), periods=100, freq='15min')
@@ -717,7 +738,7 @@ class TradingBot:
                         self.logger.info(f"Using synthetic market data for {symbol} rule evaluation")
 
                     # Evaluate rules with real logic
-                    signals = self.rule_engine.evaluate_rules(df, account_info, positions, self.market_data_cache)
+                    signals = self.rule_engine.evaluate_rules(df, account_info, positions, self.market_data_cache, session)
                     self.logger.info(f"{symbol} - Signal evaluation: {signals['reason']}")
 
                     # Try to execute real trades
@@ -985,6 +1006,43 @@ class TradingBot:
         
         self.connector.disconnect()
         self.logger.info("Bot stopped.")
+
+    def get_current_session(self) -> str:
+        """Detect current trading session based on GMT time"""
+        now = datetime.utcnow()
+        hour = now.hour
+        minute = now.minute
+
+        current_time = hour + minute / 60.0
+
+        if 0 <= current_time < 9:
+            return "Asian"
+        elif 7 <= current_time < 16:
+            return "European"
+        elif 13.5 <= current_time < 22:
+            return "US"
+        else:
+            return "Off-hours"
+
+    def send_session_notification(self, session: str):
+        """Send SMS notification when a trading session opens"""
+        if not self.notifications.get('enabled', False):
+            return
+
+        if Client is None:
+            self.logger.warning("Twilio client not available, cannot send SMS")
+            return
+
+        try:
+            client = Client(self.notifications['twilio_sid'], self.notifications['twilio_token'])
+            message = client.messages.create(
+                body=f"Trading session {session} is now open",
+                from_=self.notifications['twilio_from'],
+                to=self.notifications['phone_number']
+            )
+            self.logger.info(f"Session notification sent: {message.sid}")
+        except Exception as e:
+            self.logger.error(f"Failed to send session notification: {e}")
 
 
 def main():
