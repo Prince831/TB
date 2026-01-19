@@ -2,7 +2,7 @@
 News Filter
 Avoids trading during major news events that affect Gold
 """
-import requests
+import requests  # type: ignore
 from datetime import datetime, timedelta, time
 from typing import List, Dict, Optional
 import json

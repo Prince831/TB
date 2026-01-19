@@ -31,13 +31,14 @@ def create_env_file():
     
     # Optional fields
     print('\nOptional settings (press Enter for defaults):')
-    path = input('MT5 Path [C:\\Program Files\\MetaTrader 5\\terminal64.exe]: ').strip()
-    symbol = input('Trading Symbol [EURUSD]: ').strip() or 'EURUSD'
+    default_mt5_path = r'C:\Program Files\MetaTrader 5\terminal64.exe'
+    path = input(f'MT5 Path [{default_mt5_path}]: ').strip()
+    symbol = input('Trading Symbol [XAUUSD]: ').strip() or 'XAUUSD'
     timeframe = input('Trading Timeframe [M15]: ').strip() or 'M15'
     db_path = input('Database Path [./data/trading_bot.db]: ').strip() or './data/trading_bot.db'
     log_level = input('Log Level [INFO]: ').strip() or 'INFO'
     debug = input('Debug Mode (true/false) [false]: ').strip() or 'false'
-    
+
     # Write .env file
     env_content = f"""# MT5 Trading Bot Credentials
 # DO NOT commit this file to git - it contains sensitive information
@@ -49,7 +50,7 @@ MT5_PASSWORD={password}
 MT5_SERVER={server}
 
 # Optional: MT5 Configuration
-MT5_PATH={path if path else 'C:\\Program Files\\MetaTrader 5\\terminal64.exe'}
+MT5_PATH={path if path else default_mt5_path}
 MT5_SYMBOL={symbol}
 MT5_TIMEFRAME={timeframe}
 
@@ -83,7 +84,7 @@ MT5_SERVER=YourBroker-Demo
 
 # Optional: MT5 Configuration (has defaults)
 MT5_PATH=C:\\Program Files\\MetaTrader 5\\terminal64.exe
-MT5_SYMBOL=EURUSD
+MT5_SYMBOL=XAUUSD
 MT5_TIMEFRAME=M15
 
 # Optional: Database and Logging

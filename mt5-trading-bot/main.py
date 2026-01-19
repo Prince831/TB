@@ -22,7 +22,7 @@ except ImportError as e:
     print(f"MetaTrader5 not available on this platform: {e}")
 
 try:
-    from twilio.rest import Client
+    from twilio.rest import Client  # type: ignore
 except ImportError:
     Client = None
 from connection.mt5_connector import MT5Connector  # type: ignore
@@ -30,6 +30,15 @@ from data.market_data import MarketData  # type: ignore
 from rules.risk_manager import RiskManager  # type: ignore
 from rules.rule_engine import RuleEngine  # type: ignore
 from execution.order_manager import OrderManager  # type: ignore
+try:
+    from execution.gold_order_manager import GoldOrderManager  # type: ignore
+    from rules.market_regime_detector import MarketRegimeDetector, MarketRegime  # type: ignore
+    GOLD_SPECIALIZATION_AVAILABLE = True
+except ImportError:
+    GoldOrderManager = None
+    MarketRegimeDetector = None
+    MarketRegime = None
+    GOLD_SPECIALIZATION_AVAILABLE = False
 from utils.logger import TradingLogger  # type: ignore
 from database.trade_db import TradeDatabase  # type: ignore
 
@@ -84,12 +93,26 @@ class TradingBot:
         magic_number = self.rules_config.get('magic_number', 234000)
         order_deviation = self.rules_config.get('order_deviation_points', 20)
         self.order_manager = OrderManager(
-            self.connector, 
+            self.connector,
             self.risk_manager,
             magic_number=magic_number,
             order_deviation=order_deviation
         )
-        
+
+        # Initialize gold-specific components if available and enabled
+        gold_specialization_config = self.rules_config.get('gold_specialization', {})
+        self.gold_specialization_enabled = gold_specialization_config.get('enabled', False) and GOLD_SPECIALIZATION_AVAILABLE
+
+        if self.gold_specialization_enabled:
+            self.gold_order_manager = GoldOrderManager(self.connector, magic_number=magic_number)
+            self.regime_detector = MarketRegimeDetector(self.market_data)
+            self.logger.info("Gold trading specialization components initialized")
+        else:
+            self.gold_order_manager = None
+            self.regime_detector = None
+            if gold_specialization_config.get('enabled', False) and not GOLD_SPECIALIZATION_AVAILABLE:
+                self.logger.warning("Gold specialization enabled but modules not available")
+
         # Initialize database for trade history
         self.db = TradeDatabase()
         self.logger.info("Database initialized for trade history tracking")
@@ -103,7 +126,7 @@ class TradingBot:
             self.logger.info(f"✓ Loaded {len(self.symbols)} symbol(s) from config: {', '.join(self.symbols)}")
         else:
             # Single symbol mode (backward compatible)
-            single_symbol = self.broker_config.get('symbol', 'EURUSD')
+            single_symbol = self.broker_config.get('symbol', 'XAUUSD')
             self.symbols = [single_symbol]
             self.symbol = single_symbol
             self.logger.info(f"✓ Using single symbol mode: {self.symbol}")
@@ -676,6 +699,55 @@ class TradingBot:
                     self.send_session_notification(session)
                 self.previous_session = session
 
+                # Collect symbols needed for correlation analysis
+                correlation_symbols = set()
+                for rule in self.rules_config.get('rules', []):
+                    if rule.get('type') == 'correlation' and rule.get('enabled', True):
+                        rule_name = rule.get('name', '')
+                        if rule_name == 'Gold_EURUSD_Correlation':
+                            correlation_symbols.update(['XAUUSD', 'EURUSD'])
+
+                # Fetch correlation data if needed
+                correlation_data = {}
+                if correlation_symbols:
+                    self.logger.info(f"Fetching correlation data for symbols: {', '.join(correlation_symbols)}")
+                    for corr_symbol in correlation_symbols:
+                        try:
+                            corr_df = self.market_data.get_rates(corr_symbol, timeframe, 1000)
+                            if corr_df is not None and not corr_df.empty:
+                                corr_df = self.market_data.calculate_indicators(corr_df)
+                                correlation_data[corr_symbol] = corr_df
+                                self.logger.info(f"Loaded correlation data for {corr_symbol}")
+                            else:
+                                # Create synthetic data for correlation
+                                import numpy as np
+                                dates = pd.date_range(end=pd.Timestamp.now(), periods=100, freq='15min')
+                                if corr_symbol == 'XAUUSD':
+                                    base_price = 2050
+                                    volatility = 0.005
+                                elif corr_symbol == 'EURUSD':
+                                    base_price = 1.0850
+                                    volatility = 0.002
+                                else:
+                                    base_price = 100.0
+                                    volatility = 0.01
+
+                                prices = base_price + np.random.normal(0, base_price * volatility, 100)
+                                prices = np.maximum(prices, base_price * 0.95)
+
+                                corr_df = pd.DataFrame({
+                                    'open': prices,
+                                    'high': prices * (1 + volatility/2),
+                                    'low': prices * (1 - volatility/2),
+                                    'close': prices,
+                                    'tick_volume': np.random.randint(100, 1000, 100)
+                                }, index=dates)
+                                corr_df = self.market_data.calculate_indicators(corr_df)
+                                correlation_data[corr_symbol] = corr_df
+                                self.logger.info(f"Created synthetic correlation data for {corr_symbol}")
+                        except Exception as e:
+                            self.logger.warning(f"Failed to get correlation data for {corr_symbol}: {e}")
+
                 # Process each symbol with real trading logic on all timeframes
                 for timeframe in self.timeframes:
                     self.logger.info(f"\n--- Analyzing timeframe {timeframe} ---")
@@ -737,9 +809,21 @@ class TradingBot:
                         self.market_data_cache[symbol] = df
                         self.logger.info(f"Using synthetic market data for {symbol} rule evaluation")
 
-                    # Evaluate rules with real logic
-                    signals = self.rule_engine.evaluate_rules(df, account_info, positions, self.market_data_cache, session)
-                    self.logger.info(f"{symbol} - Signal evaluation: {signals['reason']}")
+                        # Detect market regime for Gold trading
+                        current_regime = None
+                        regime_data = None
+                        if symbol == "XAUUSD" and self.gold_specialization_enabled and self.regime_detector:
+                            try:
+                                current_regime, regime_data = self.regime_detector.detect_regime()
+                                self.logger.info(f"XAUUSD Market Regime: {current_regime.value}")
+                                if regime_data and 'error' not in regime_data:
+                                    self.logger.info(f"Regime data: Trend strength: {regime_data.get('trend_strength', 'N/A'):.3f}, Volatility: {regime_data.get('volatility_ratio', 'N/A'):.3f}")
+                            except Exception as e:
+                                self.logger.warning(f"Failed to detect market regime: {e}")
+
+                        # Evaluate rules with real logic
+                        signals = self.rule_engine.evaluate_rules(df, account_info, positions, correlation_data, session)
+                        self.logger.info(f"{symbol} - Signal evaluation: {signals['reason']}")
 
                     # Try to execute real trades
                     try:
@@ -855,23 +939,37 @@ class TradingBot:
         self.logger.info(f"Take Profit: {take_profit}")
         self.logger.info(f"Lot Size: {lot_size}")
         
-        # Place order
-        if is_buy:
-            result = self.order_manager.place_buy_order(
-                symbol=trading_symbol,
+        # Place order - use gold-specific manager for XAUUSD if enabled
+        if trading_symbol == "XAUUSD" and self.gold_specialization_enabled and self.gold_order_manager:
+            # Use specialized gold order manager
+            order_type = mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL
+            result = self.gold_order_manager.execute_gold_order(
+                order_type=order_type,
                 volume=lot_size,
-                sl=stop_loss,
-                tp=take_profit,
-                comment=f"Bot Buy Signal {trading_symbol}"
+                entry_price=entry_price,
+                stop_loss=stop_loss,
+                take_profit=take_profit,
+                strategy_comment=f"Bot {signal_type} Signal"
             )
+            self.logger.info(f"Used gold-specialized order execution for {trading_symbol}")
         else:
-            result = self.order_manager.place_sell_order(
-                symbol=trading_symbol,
-                volume=lot_size,
-                sl=stop_loss,
-                tp=take_profit,
-                comment=f"Bot Sell Signal {trading_symbol}"
-            )
+            # Use standard order manager
+            if is_buy:
+                result = self.order_manager.place_buy_order(
+                    symbol=trading_symbol,
+                    volume=lot_size,
+                    sl=stop_loss,
+                    tp=take_profit,
+                    comment=f"Bot Buy Signal {trading_symbol}"
+                )
+            else:
+                result = self.order_manager.place_sell_order(
+                    symbol=trading_symbol,
+                    volume=lot_size,
+                    sl=stop_loss,
+                    tp=take_profit,
+                    comment=f"Bot Sell Signal {trading_symbol}"
+                )
         
         if result['success']:
             order_ticket = result.get('order')

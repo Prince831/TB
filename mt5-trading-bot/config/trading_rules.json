@@ -37,6 +37,11 @@
     "require_bearish_for_sell": false,
     "min_sentiment_threshold": 0.05
   },
+  "gold_specialization": {
+    "enabled": true,
+    "regime_filtering": true,
+    "enhanced_execution": true
+  },
   "rules": [
     {
       "type": "technical",

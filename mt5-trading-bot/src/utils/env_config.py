@@ -7,6 +7,13 @@ from pathlib import Path
 from typing import Optional, Dict, Any
 import json
 
+# Load .env file if it exists
+try:
+    from dotenv import load_dotenv  # type: ignore
+    load_dotenv()
+except ImportError:
+    pass  # python-dotenv not installed, use system environment variables only
+
 
 def load_broker_config(config_path: Optional[str] = None) -> Dict[str, Any]:
     """Load broker configuration from environment variables or config file
@@ -20,7 +27,7 @@ def load_broker_config(config_path: Optional[str] = None) -> Dict[str, Any]:
     - MT5_PASSWORD: MT5 account password
     - MT5_SERVER: MT5 broker server name
     - MT5_PATH: Path to MT5 terminal executable
-    - MT5_SYMBOL: Trading symbol (default: EURUSD)
+    - MT5_SYMBOL: Trading symbol (default: XAUUSD)
     - MT5_TIMEFRAME: Trading timeframe (default: M15)
     """
     config: Dict[str, Any] = {}
@@ -64,7 +71,7 @@ def load_broker_config(config_path: Optional[str] = None) -> Dict[str, Any]:
     if symbol_env:
         config['symbol'] = symbol_env
     elif 'symbol' not in config:
-        config['symbol'] = 'EURUSD'
+        config['symbol'] = 'XAUUSD'
     
     # Timeframe (with default)
     timeframe_env = os.getenv('MT5_TIMEFRAME')

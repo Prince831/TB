@@ -33,10 +33,8 @@ except ImportError:
 MarketNewsService = None
 SentimentAnalyzer = None
 try:
-    # These would be custom modules for news sentiment analysis
-    # from market_news import MarketNewsService
-    # from sentiment import SentimentAnalyzer
-    pass
+    from market_news import MarketNewsService
+    from sentiment import SentimentAnalyzer
 except ImportError:
     pass
 
@@ -46,10 +44,12 @@ sys.path.insert(0, str(Path(__file__).parent.parent))  # src directory
 
 try:
     from database.trade_db import TradeDatabase
+    from utils.env_config import load_broker_config as load_env_config
 except ImportError:
     # Fallback for direct execution
     sys.path.insert(0, str(Path(__file__).parent.parent))
     from database.trade_db import TradeDatabase
+    load_env_config = None
 
 # MT5Connector is optional (dashboard works without MT5 installed)
 MT5Connector = None
@@ -99,7 +99,7 @@ def require_api_key(f):
 bot_status = {
     'running': False,
     'last_update': None,
-    'symbol': 'EURUSD',
+    'symbol': 'XAUUSD',
     'timeframe': 'M15',
     'process': None,
     'pid': None
@@ -114,20 +114,25 @@ def get_config_path() -> Path:
 
 
 def load_broker_config() -> Dict[str, Any]:
-    """Load broker configuration from file
-    
+    """Load broker configuration from environment variables and file
+
     Returns:
-        Dictionary with broker config, or empty dict if not found
+        Dictionary with broker config
     """
-    config_path = get_config_path()
-    if not config_path.exists():
-        return {}
-    
-    try:
-        with open(config_path, 'r') as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    if load_env_config:
+        # Use the proper env_config loader that handles both .env and JSON
+        return load_env_config(str(get_config_path()))
+    else:
+        # Fallback to simple JSON loading
+        config_path = get_config_path()
+        if not config_path.exists():
+            return {}
+
+        try:
+            with open(config_path, 'r') as f:
+                return json.load(f)
+        except Exception:
+            return {}
 
 
 def get_symbols_and_timeframe() -> Tuple[str, list, str]:

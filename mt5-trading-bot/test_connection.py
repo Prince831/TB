@@ -9,8 +9,8 @@ from pathlib import Path
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent / 'src'))
 
-import MetaTrader5 as mt5
-from connection.mt5_connector import MT5Connector
+import MetaTrader5 as mt5  # type: ignore
+from connection.mt5_connector import MT5Connector  # type: ignore
 
 
 def print_section(title):
@@ -22,17 +22,17 @@ def print_section(title):
 
 def print_success(message):
     """Print success message"""
-    print(f"✅ {message}")
+    print(f"[SUCCESS] {message}")
 
 
 def print_error(message):
     """Print error message"""
-    print(f"❌ {message}")
+    print(f"[ERROR] {message}")
 
 
 def print_info(message):
     """Print info message"""
-    print(f"ℹ️  {message}")
+    print(f"[INFO] {message}")
 
 
 def test_mt5_installation():
@@ -302,19 +302,24 @@ def main():
     print("  MT5 CONNECTION TEST")
     print("=" * 60)
     
-    # Load configuration
-    config_path = 'config/broker_config.json'
-    try:
-        with open(config_path, 'r') as f:
-            config = json.load(f)
-        print_success(f"Configuration loaded from {config_path}")
-    except FileNotFoundError:
-        print_error(f"Configuration file not found: {config_path}")
-        print_info("Please create broker_config.json with your MT5 credentials")
+    # Load configuration using the same method as the main application
+    from src.utils.env_config import load_broker_config
+    config = load_broker_config('config/broker_config.json')
+
+    if not config:
+        print_error("No configuration found")
+        print_info("Please set environment variables or create broker_config.json")
+        print_info("Environment variables: MT5_LOGIN, MT5_PASSWORD, MT5_SERVER")
         return
-    except json.JSONDecodeError as e:
-        print_error(f"Invalid JSON in config file: {e}")
+
+    # Check if we have required credentials
+    if not config.get('login') or not config.get('password'):
+        print_error("MT5 credentials not found in configuration")
+        print_info("Please set MT5_LOGIN and MT5_PASSWORD environment variables")
+        print_info("Or create broker_config.json with login/password fields")
         return
+
+    print_success("Configuration loaded successfully")
     
     # Run tests
     tests_passed = 0
@@ -357,7 +362,7 @@ def main():
             
             # Test 8: Connector class
             tests_total += 1
-            if test_connector_class(config_path, config.get('symbol', 'EURUSD')):
+            if test_connector_class(None, config.get('symbol', 'EURUSD')):
                 tests_passed += 1
     
     # Summary
