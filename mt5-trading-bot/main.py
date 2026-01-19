@@ -15,7 +15,11 @@ import pandas as pd
 base_dir = Path(__file__).parent
 sys.path.insert(0, str(base_dir / 'src'))
 
-import MetaTrader5 as mt5
+try:
+    import MetaTrader5 as mt5  # type: ignore
+except ImportError as e:
+    mt5 = None
+    print(f"MetaTrader5 not available on this platform: {e}")
 from connection.mt5_connector import MT5Connector  # type: ignore
 from data.market_data import MarketData  # type: ignore
 from rules.risk_manager import RiskManager  # type: ignore
