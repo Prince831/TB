@@ -321,7 +321,7 @@ def get_trades():
     try:
         symbol = request.args.get('symbol', None)
         page = request.args.get('page', 1, type=int)
-        per_page = request.args.get('per_page', 50, type=int)
+        per_page = request.args.get('per_page', 10, type=int)
         start_date = request.args.get('start_date', None)
         end_date = request.args.get('end_date', None)
 
@@ -426,10 +426,25 @@ def get_positions():
         if data_source == 'database':
             db_positions = db.get_open_positions(symbol=symbol)
             positions_list = [convert_db_position_to_api_format(pos) for pos in db_positions]
-        
+
+        # Pagination
+        page = request.args.get('page', 1, type=int)
+        per_page = request.args.get('per_page', 10, type=int)
+        if page < 1: page = 1
+        if per_page < 1 or per_page > 50: per_page = 10
+        start = (page - 1) * per_page
+        end = start + per_page
+        paginated_positions = positions_list[start:end]
+
         return jsonify({
-            'positions': positions_list,
-            'count': len(positions_list),
+            'positions': paginated_positions,
+            'pagination': {
+                'page': page,
+                'per_page': per_page,
+                'total': len(positions_list),
+                'total_pages': (len(positions_list) + per_page - 1) // per_page
+            },
+            'count': len(paginated_positions),
             'data_source': data_source,
             'timestamp': datetime.now().isoformat()
         }), 200
