@@ -19,15 +19,22 @@ class SignalType(Enum):
 class SignalEngine:
     """Generates trading signals using multiple strategies"""
 
-    def __init__(self, market_data_handler):
+    def __init__(self, market_data_handler, sentiment_analyzer=None):
         self.market_data = market_data_handler
+        self.sentiment_analyzer = sentiment_analyzer
         self.symbol = "XAUUSD"
 
-        # Strategy parameters
+        # Enhanced strategy parameters
         self.liquidity_sweep_lookback = 5  # candles
         self.session_high_low_period = 24  # hours
         self.vwap_period = 50
         self.fair_value_lookback = 20
+
+        # New confirmation parameters
+        self.min_volume_confirmation = 1.2  # Volume must be 20% above average
+        self.rsi_confirmation_threshold = 5  # RSI divergence threshold
+        self.momentum_confirmation_threshold = 0.001  # Momentum threshold
+        self.structure_confirmation_bars = 3  # Bars for structure confirmation
 
     def generate_signal(self, strategy: TradingStrategy, current_time: Optional[datetime] = None) -> Tuple[SignalType, Dict]:
         """
@@ -81,51 +88,48 @@ class SignalEngine:
         if not (swept_high or swept_low):
             return SignalType.NO_SIGNAL, {**signal_data, "reason": "No liquidity sweep"}
 
+        # Enhanced confirmation checks
+        confirmations = self._get_signal_confirmations(m15_data, h1_data, swept_high, swept_low)
+
+        # Add sentiment confirmation
+        if self.sentiment_analyzer:
+            sentiment_data = self.sentiment_analyzer.get_market_sentiment()
+            confirmations["sentiment"] = sentiment_data.get("overall_score", 0.0)
+            confirmations["sentiment_confirmed"] = self._check_sentiment_confirmation(sentiment_data, swept_high, swept_low)
+        else:
+            confirmations["sentiment"] = 0.0
+            confirmations["sentiment_confirmed"] = True  # Neutral if no sentiment data
+
         # Check for rejection (price moves back towards equilibrium)
         equilibrium_price = self._calculate_fair_value(m15_data)
 
-        # Look for rejection candles in last few bars
-        rejection_found = False
-        direction = None
+        # Look for rejection candles with enhanced criteria
+        rejection_analysis = self._analyze_rejection_pattern(m15_data, swept_high, swept_low, equilibrium_price)
 
-        if swept_high and current_price < prev_price:
-            # Potential sell signal (rejected high)
-            if current_price > equilibrium_price:
-                rejection_found = True
-                direction = "sell"
-        elif swept_low and current_price > prev_price:
-            # Potential buy signal (rejected low)
-            if current_price < equilibrium_price:
-                rejection_found = True
-                direction = "buy"
+        if not rejection_analysis["valid"]:
+            return SignalType.NO_SIGNAL, {**signal_data, "reason": rejection_analysis["reason"]}
 
-        if not rejection_found:
-            return SignalType.NO_SIGNAL, {**signal_data, "reason": "No rejection pattern"}
+        direction = rejection_analysis["direction"]
 
-        # Check volume confirmation (if available)
-        volume_confirmed = self._check_volume_confirmation(m15_data)
+        # Multi-factor confirmation
+        if not self._confirm_signal(direction, confirmations, rejection_analysis):
+            return SignalType.NO_SIGNAL, {**signal_data, "reason": "Signal confirmation failed"}
 
-        # Calculate entry, stop, and target
-        if direction == "buy":
-            entry_price = current_price
-            stop_loss = session_low * 0.999  # Slightly below sweep low
-            take_profit = equilibrium_price + (equilibrium_price - stop_loss) * 1.5
-            signal_type = SignalType.BUY
-        else:
-            entry_price = current_price
-            stop_loss = session_high * 1.001  # Slightly above sweep high
-            take_profit = equilibrium_price - (stop_loss - equilibrium_price) * 1.5
-            signal_type = SignalType.SELL
+        # Calculate optimal entry, stop, and target with enhanced logic
+        entry_setup = self._calculate_entry_setup(direction, current_price, session_high, session_low, equilibrium_price, confirmations)
 
         signal_data.update({
-            "entry_price": entry_price,
-            "stop_loss": stop_loss,
-            "take_profit": take_profit,
+            "entry_price": entry_setup["entry_price"],
+            "stop_loss": entry_setup["stop_loss"],
+            "take_profit": entry_setup["take_profit"],
             "equilibrium_price": equilibrium_price,
-            "volume_confirmed": volume_confirmed,
-            "rr_ratio": abs(take_profit - entry_price) / abs(entry_price - stop_loss)
+            "confirmations": confirmations,
+            "rejection_strength": rejection_analysis["strength"],
+            "rr_ratio": entry_setup["rr_ratio"],
+            "signal_quality": self._calculate_signal_quality(confirmations, rejection_analysis)
         })
 
+        signal_type = SignalType.BUY if direction == "buy" else SignalType.SELL
         return signal_type, signal_data
 
     def _trend_pullback_continuation_signal(self, m15_data: pd.DataFrame, h1_data: pd.DataFrame,
@@ -329,3 +333,278 @@ class SignalEngine:
             lower_lows = sum(1 for i in range(1, len(lows)) if lows[i] < lows[i-1])
 
             return lower_highs >= 2 and lower_lows >= 2
+
+    def _get_signal_confirmations(self, m15_data: pd.DataFrame, h1_data: pd.DataFrame,
+                                swept_high: bool, swept_low: bool) -> Dict:
+        """Get comprehensive signal confirmations"""
+        confirmations = {
+            "volume": False,
+            "rsi_divergence": False,
+            "momentum": False,
+            "structure": False,
+            "support_resistance": False,
+            "sentiment": 0.0,
+            "sentiment_confirmed": True,
+            "score": 0
+        }
+
+        # Volume confirmation
+        confirmations["volume"] = self._check_volume_confirmation_enhanced(m15_data)
+
+        # RSI divergence
+        confirmations["rsi_divergence"] = self._check_rsi_divergence(m15_data, swept_high, swept_low)
+
+        # Momentum confirmation
+        confirmations["momentum"] = self._check_momentum_confirmation(m15_data)
+
+        # Market structure confirmation
+        confirmations["structure"] = self._check_structure_confirmation(h1_data)
+
+        # Support/resistance confirmation
+        confirmations["support_resistance"] = self._check_support_resistance(m15_data)
+
+        # Calculate confirmation score
+        base_score = sum([
+            confirmations["volume"],
+            confirmations["rsi_divergence"],
+            confirmations["momentum"],
+            confirmations["structure"],
+            confirmations["support_resistance"]
+        ])
+
+        # Add sentiment to score (weighted)
+        sentiment_weight = 0.5 if confirmations["sentiment_confirmed"] else -0.5
+        confirmations["score"] = base_score + sentiment_weight
+
+        return confirmations
+
+    def _analyze_rejection_pattern(self, data: pd.DataFrame, swept_high: bool, swept_low: bool,
+                                 equilibrium_price: float) -> Dict:
+        """Enhanced rejection pattern analysis"""
+        if len(data) < 3:
+            return {"valid": False, "reason": "Insufficient data", "direction": None, "strength": 0}
+
+        current_price = data['close'].iloc[-1]
+        prev_price = data['close'].iloc[-2]
+        prev_prev_price = data['close'].iloc[-3] if len(data) > 2 else prev_price
+
+        # Check for strong rejection candles
+        body_size = abs(data['close'].iloc[-1] - data['open'].iloc[-1])
+        wick_size = abs(data['high'].iloc[-1] - data['low'].iloc[-1])
+        avg_body = data['close'].rolling(10).apply(lambda x: abs(x - data.loc[x.index, 'open']).mean()).iloc[-1]
+
+        # Rejection strength based on candle characteristics
+        strength = 0
+
+        if swept_high and current_price < prev_price:
+            # Potential sell signal
+            if current_price > equilibrium_price and body_size > avg_body:
+                # Check for upper wick rejection
+                upper_wick = data['high'].iloc[-1] - max(data['open'].iloc[-1], data['close'].iloc[-1])
+                if upper_wick > body_size * 0.7:  # Strong upper wick
+                    strength = min(upper_wick / body_size, 3)  # Cap at 3
+                    return {
+                        "valid": True,
+                        "direction": "sell",
+                        "strength": strength,
+                        "reason": "Valid rejection pattern"
+                    }
+
+        elif swept_low and current_price > prev_price:
+            # Potential buy signal
+            if current_price < equilibrium_price and body_size > avg_body:
+                # Check for lower wick rejection
+                lower_wick = min(data['open'].iloc[-1], data['close'].iloc[-1]) - data['low'].iloc[-1]
+                if lower_wick > body_size * 0.7:  # Strong lower wick
+                    strength = min(lower_wick / body_size, 3)  # Cap at 3
+                    return {
+                        "valid": True,
+                        "direction": "buy",
+                        "strength": strength,
+                        "reason": "Valid rejection pattern"
+                    }
+
+        return {"valid": False, "reason": "No strong rejection pattern", "direction": None, "strength": 0}
+
+    def _check_volume_confirmation_enhanced(self, data: pd.DataFrame) -> bool:
+        """Enhanced volume confirmation check"""
+        if 'tick_volume' not in data.columns:
+            return True  # Assume confirmed if no volume data
+
+        recent_volume = data['tick_volume'].tail(3).mean()
+        avg_volume = data['tick_volume'].tail(20).mean()
+
+        return recent_volume > avg_volume * self.min_volume_confirmation
+
+    def _check_rsi_divergence(self, data: pd.DataFrame, swept_high: bool, swept_low: bool) -> bool:
+        """Check for RSI divergence"""
+        if len(data) < 10:
+            return False
+
+        # Calculate RSI
+        rsi = self._calculate_rsi_simple(data, 14)
+        if rsi.empty:
+            return False
+
+        price_high = data['high'].iloc[-5:].max()
+        price_low = data['low'].iloc[-5:].min()
+        rsi_high = rsi.iloc[-5:].max()
+        rsi_low = rsi.iloc[-5:].min()
+
+        current_rsi = rsi.iloc[-1]
+        current_price = data['close'].iloc[-1]
+
+        # Bullish divergence (price makes lower low, RSI makes higher low)
+        if swept_low and current_price <= price_low and current_rsi > rsi_low:
+            return True
+
+        # Bearish divergence (price makes higher high, RSI makes lower high)
+        if swept_high and current_price >= price_high and current_rsi < rsi_high:
+            return True
+
+        return False
+
+    def _check_momentum_confirmation(self, data: pd.DataFrame) -> bool:
+        """Check momentum confirmation"""
+        if len(data) < 5:
+            return False
+
+        # Simple momentum calculation
+        momentum = data['close'] - data['close'].shift(3)
+        recent_momentum = momentum.iloc[-1]
+
+        return abs(recent_momentum) > self.momentum_confirmation_threshold
+
+    def _check_structure_confirmation(self, data: pd.DataFrame) -> bool:
+        """Check market structure confirmation"""
+        if len(data) < 10:
+            return False
+
+        # Look for higher highs/higher lows or lower highs/lower lows
+        highs = data['high'].iloc[-self.structure_confirmation_bars:]
+        lows = data['low'].iloc[-self.structure_confirmation_bars:]
+
+        # Check for consistent direction
+        high_trend = all(highs.iloc[i] >= highs.iloc[i-1] for i in range(1, len(highs)))
+        low_trend = all(lows.iloc[i] >= lows.iloc[i-1] for i in range(1, len(lows)))
+
+        return high_trend and low_trend
+
+    def _check_support_resistance(self, data: pd.DataFrame) -> bool:
+        """Check if price is at support/resistance level"""
+        if len(data) < 20:
+            return False
+
+        current_price = data['close'].iloc[-1]
+        recent_high = data['high'].iloc[-10:].max()
+        recent_low = data['low'].iloc[-10:].min()
+
+        # Check if current price is near recent swing levels
+        tolerance = (recent_high - recent_low) * 0.02  # 2% tolerance
+
+        return (abs(current_price - recent_high) < tolerance or
+                abs(current_price - recent_low) < tolerance)
+
+    def _confirm_signal(self, direction: str, confirmations: Dict, rejection_analysis: Dict) -> bool:
+        """Multi-factor signal confirmation"""
+        min_confirmations = 2  # Require at least 2 confirmations
+        rejection_strength = rejection_analysis.get("strength", 0)
+
+        # Strong rejection can override some confirmations
+        if rejection_strength >= 2:
+            min_confirmations = 1
+
+        # Volume is always required for Gold
+        if not confirmations.get("volume", False):
+            return False
+
+        return confirmations.get("score", 0) >= min_confirmations
+
+    def _calculate_entry_setup(self, direction: str, current_price: float, session_high: float,
+                             session_low: float, equilibrium_price: float, confirmations: Dict) -> Dict:
+        """Calculate optimal entry setup based on confirmations"""
+        if direction == "buy":
+            # Conservative stop below recent swing low
+            stop_distance = (session_high - session_low) * 0.02  # 2% of range
+            stop_loss = session_low - stop_distance
+
+            # Target based on risk-reward and confirmations
+            risk = current_price - stop_loss
+            rr_multiplier = 1.5 if confirmations["score"] >= 3 else 1.2
+            take_profit = current_price + (risk * rr_multiplier)
+
+            # Ensure take profit doesn't exceed equilibrium too much
+            max_tp = equilibrium_price + (equilibrium_price - current_price) * 0.5
+            take_profit = min(take_profit, max_tp)
+
+        else:  # sell
+            # Conservative stop above recent swing high
+            stop_distance = (session_high - session_low) * 0.02  # 2% of range
+            stop_loss = session_high + stop_distance
+
+            # Target based on risk-reward and confirmations
+            risk = stop_loss - current_price
+            rr_multiplier = 1.5 if confirmations["score"] >= 3 else 1.2
+            take_profit = current_price - (risk * rr_multiplier)
+
+            # Ensure take profit doesn't go below equilibrium too much
+            min_tp = equilibrium_price - (current_price - equilibrium_price) * 0.5
+            take_profit = max(take_profit, min_tp)
+
+        rr_ratio = abs(take_profit - current_price) / abs(current_price - stop_loss)
+
+        return {
+            "entry_price": current_price,
+            "stop_loss": stop_loss,
+            "take_profit": take_profit,
+            "rr_ratio": rr_ratio
+        }
+
+    def _calculate_signal_quality(self, confirmations: Dict, rejection_analysis: Dict) -> str:
+        """Calculate overall signal quality"""
+        score = confirmations.get("score", 0)
+        strength = rejection_analysis.get("strength", 0)
+
+        total_score = score + strength
+
+        if total_score >= 5:
+            return "excellent"
+        elif total_score >= 4:
+            return "good"
+        elif total_score >= 3:
+            return "fair"
+        else:
+            return "weak"
+
+    def _calculate_rsi_simple(self, data: pd.DataFrame, period: int) -> pd.Series:
+        """Simple RSI calculation for signal confirmation"""
+        if len(data) < period + 1:
+            return pd.Series()
+
+        delta = data['close'].diff()
+        gain = (delta.where(delta > 0, 0)).rolling(window=period).mean()
+        loss = (-delta.where(delta < 0, 0)).rolling(window=period).mean()
+
+        rs = gain / loss
+        rsi = 100 - (100 / (1 + rs))
+
+        return rsi
+
+    def _check_sentiment_confirmation(self, sentiment_data: Dict, swept_high: bool, swept_low: bool) -> bool:
+        """Check if sentiment confirms the signal direction"""
+        sentiment_score = sentiment_data.get("overall_score", 0.0)
+        confidence = sentiment_data.get("confidence", 0.0)
+
+        # Low confidence sentiment doesn't help or hurt
+        if confidence < 0.3:
+            return True
+
+        # For buy signals (swept low), we want bullish or neutral sentiment
+        if swept_low:
+            return sentiment_score > -0.2  # Allow if not strongly bearish
+
+        # For sell signals (swept high), we want bearish or neutral sentiment
+        if swept_high:
+            return sentiment_score < 0.2   # Allow if not strongly bullish
+
+        return True

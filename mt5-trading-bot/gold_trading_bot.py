@@ -25,6 +25,7 @@ from data.market_data import MarketData
 from rules.market_regime_detector import MarketRegimeDetector, MarketRegime
 from rules.strategy_selector import StrategySelector, TradingStrategy
 from rules.news_filter import NewsFilter
+from rules.sentiment_analyzer import SentimentAnalyzer
 from rules.signal_engine import SignalEngine
 from rules.risk_manager import RiskManager
 from rules.trade_manager import TradeManager
@@ -63,9 +64,10 @@ class GoldTradingBot:
         # Gold-specific components
         news_api_key = self.broker_config.get('newsapi_key', '')
         self.news_filter = NewsFilter(news_api_key)
+        self.sentiment_analyzer = SentimentAnalyzer(news_api_key)
         self.regime_detector = MarketRegimeDetector(self.market_data)
         self.strategy_selector = StrategySelector(self.news_filter)
-        self.signal_engine = SignalEngine(self.market_data)
+        self.signal_engine = SignalEngine(self.market_data, self.sentiment_analyzer)
         self.risk_manager = RiskManager(self.rules_config)
         self.trade_manager = TradeManager(self.connector, self.risk_manager)
         self.gold_order_manager = GoldOrderManager(self.connector)
