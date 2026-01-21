@@ -7,20 +7,46 @@ from datetime import datetime, timedelta
 from typing import Dict, Optional, List
 import re
 
-# Optional import for enhanced sentiment analysis
+# Optional imports for enhanced sentiment analysis
 try:
     from textblob import TextBlob
     TEXTBLOB_AVAILABLE = True
 except ImportError:
     TEXTBLOB_AVAILABLE = False
 
+try:
+    from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+    VADER_AVAILABLE = True
+except ImportError:
+    VADER_AVAILABLE = False
+
+try:
+    from alpha_vantage.timeseries import TimeSeries
+    from alpha_vantage.news import News
+    ALPHA_VANTAGE_AVAILABLE = True
+except ImportError:
+    ALPHA_VANTAGE_AVAILABLE = False
+
 
 class SentimentAnalyzer:
     """Analyzes market sentiment for Gold trading decisions"""
 
-    def __init__(self, news_api_key: str = None):
+    def __init__(self, news_api_key: str = None, alpha_vantage_key: str = None):
         self.news_api_key = news_api_key
+        self.alpha_vantage_key = alpha_vantage_key
         self.base_url = "https://newsapi.org/v2/everything"
+
+        # Initialize sentiment analyzers
+        self.vader_analyzer = None
+        if VADER_AVAILABLE:
+            self.vader_analyzer = SentimentIntensityAnalyzer()
+
+        self.alpha_vantage_news = None
+        if ALPHA_VANTAGE_AVAILABLE and self.alpha_vantage_key:
+            try:
+                self.alpha_vantage_news = News(key=self.alpha_vantage_key)
+            except Exception as e:
+                print(f"Failed to initialize Alpha Vantage News: {e}")
 
         # Sentiment keywords for Gold
         self.bullish_keywords = [
@@ -84,7 +110,7 @@ class SentimentAnalyzer:
         return sentiment_data
 
     def _analyze_news_sentiment(self) -> float:
-        """Analyze news sentiment for Gold"""
+        """Analyze news sentiment for Gold from multiple sources"""
         cache_key = "gold_news_sentiment"
 
         # Check cache
@@ -93,8 +119,39 @@ class SentimentAnalyzer:
             if datetime.now() - cache_time < self.cache_expiry:
                 return cached_data
 
+        sentiments = []
+
+        # NewsAPI sentiment
+        if self.news_api_key:
+            try:
+                newsapi_sentiment = self._fetch_newsapi_sentiment()
+                if newsapi_sentiment is not None:
+                    sentiments.append(newsapi_sentiment)
+            except Exception as e:
+                print(f"NewsAPI sentiment failed: {e}")
+
+        # Alpha Vantage sentiment
+        if self.alpha_vantage_news:
+            try:
+                av_sentiment = self._fetch_alpha_vantage_sentiment()
+                if av_sentiment is not None:
+                    sentiments.append(av_sentiment)
+            except Exception as e:
+                print(f"Alpha Vantage sentiment failed: {e}")
+
+        # Calculate average sentiment
+        if sentiments:
+            sentiment = sum(sentiments) / len(sentiments)
+        else:
+            sentiment = 0.0
+
+        # Cache result
+        self.sentiment_cache[cache_key] = (sentiment, datetime.now())
+        return sentiment
+
+    def _fetch_newsapi_sentiment(self) -> Optional[float]:
+        """Fetch and analyze sentiment from NewsAPI"""
         try:
-            # Search for Gold-related news
             params = {
                 'apiKey': self.news_api_key,
                 'q': 'gold OR XAUUSD',
@@ -110,47 +167,94 @@ class SentimentAnalyzer:
             articles = data.get('articles', [])
 
             if not articles:
-                sentiment = 0.0
-            else:
-                sentiment = self._calculate_news_sentiment(articles)
+                return None
 
-            # Cache result
-            self.sentiment_cache[cache_key] = (sentiment, datetime.now())
-            return sentiment
+            return self._calculate_news_sentiment(articles)
 
         except Exception as e:
-            print(f"News sentiment analysis failed: {e}")
-            return 0.0
+            print(f"NewsAPI fetch failed: {e}")
+            return None
+
+    def _fetch_alpha_vantage_sentiment(self) -> Optional[float]:
+        """Fetch and analyze sentiment from Alpha Vantage"""
+        try:
+            # Alpha Vantage News API
+            data, _ = self.alpha_vantage_news.get_news(
+                tickers="XAUUSD,GOLD",
+                topics="commodity,financial_markets,economy_macro",
+                sort="RELEVANCE",
+                limit=20
+            )
+
+            if not data or 'feed' not in data:
+                return None
+
+            articles = data['feed']
+            if not articles:
+                return None
+
+            # Convert Alpha Vantage format to common format
+            formatted_articles = []
+            for article in articles:
+                formatted_articles.append({
+                    'title': article.get('title', ''),
+                    'description': article.get('summary', ''),
+                    'content': article.get('content', '')
+                })
+
+            return self._calculate_news_sentiment(formatted_articles)
+
+        except Exception as e:
+            print(f"Alpha Vantage fetch failed: {e}")
+            return None
 
     def _calculate_news_sentiment(self, articles: List[Dict]) -> float:
-        """Calculate sentiment from news articles"""
+        """Calculate sentiment from news articles using multiple methods"""
         total_sentiment = 0.0
         article_count = 0
 
         for article in articles:
+            # Extract text from different possible fields
             title = article.get('title', '').lower()
             description = article.get('description', '').lower()
+            content = article.get('content', '').lower()
 
-            # Combine title and description
-            text = f"{title} {description}"
+            # Combine all available text
+            text_parts = [title, description, content]
+            text = ' '.join(part for part in text_parts if part)
+
+            if not text.strip():
+                continue
 
             # Keyword-based sentiment
             bullish_score = sum(1 for keyword in self.bullish_keywords if keyword in text)
             bearish_score = sum(1 for keyword in self.bearish_keywords if keyword in text)
 
+            # VADER sentiment analysis (if available)
+            vader_sentiment = 0.0
+            if self.vader_analyzer:
+                try:
+                    scores = self.vader_analyzer.polarity_scores(text)
+                    vader_sentiment = scores['compound']  # -1 to 1
+                except:
+                    pass
+
             # TextBlob sentiment analysis (if available)
+            textblob_sentiment = 0.0
             if TEXTBLOB_AVAILABLE:
                 try:
                     blob = TextBlob(text)
                     textblob_sentiment = blob.sentiment.polarity
                 except:
-                    textblob_sentiment = 0.0
-            else:
-                textblob_sentiment = 0.0
+                    pass
 
-            # Combine keyword and TextBlob sentiment
+            # Combine all sentiment methods
             keyword_sentiment = (bullish_score - bearish_score) / max(bullish_score + bearish_score, 1)
-            combined_sentiment = (keyword_sentiment * 0.7) + (textblob_sentiment * 0.3)
+
+            # Weighted combination: keywords 40%, VADER 35%, TextBlob 25%
+            weights = [0.4, 0.35, 0.25]
+            sentiments = [keyword_sentiment, vader_sentiment, textblob_sentiment]
+            combined_sentiment = sum(w * s for w, s in zip(weights, sentiments))
 
             total_sentiment += combined_sentiment
             article_count += 1

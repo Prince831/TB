@@ -63,8 +63,9 @@ class GoldTradingBot:
 
         # Gold-specific components
         news_api_key = self.broker_config.get('newsapi_key', '')
+        alpha_vantage_key = self.broker_config.get('alpha_vantage_key', '')
         self.news_filter = NewsFilter(news_api_key)
-        self.sentiment_analyzer = SentimentAnalyzer(news_api_key)
+        self.sentiment_analyzer = SentimentAnalyzer(news_api_key, alpha_vantage_key)
         self.regime_detector = MarketRegimeDetector(self.market_data)
         self.strategy_selector = StrategySelector(self.news_filter)
         self.signal_engine = SignalEngine(self.market_data, self.sentiment_analyzer)
