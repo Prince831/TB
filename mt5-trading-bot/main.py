@@ -26,6 +26,7 @@ try:
 except ImportError:
     Client = None
 from connection.mt5_connector import MT5Connector  # type: ignore
+from utils.env_config import load_broker_config  # type: ignore
 from data.market_data import MarketData  # type: ignore
 from rules.risk_manager import RiskManager  # type: ignore
 from rules.rule_engine import RuleEngine  # type: ignore
@@ -68,7 +69,7 @@ class TradingBot:
                 rules_config_path = self.base_dir / rules_config_path
         
         # Load configurations with validation
-        self.broker_config = self.load_config(broker_config_path)
+        self.broker_config = load_broker_config(str(broker_config_path))
         self.rules_config = self.load_config(rules_config_path)
         
         # Validate configurations
