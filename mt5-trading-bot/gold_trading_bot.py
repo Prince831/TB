@@ -16,23 +16,23 @@ base_dir = Path(__file__).parent
 sys.path.insert(0, str(base_dir / 'src'))
 
 try:
-    import MetaTrader5 as mt5
+    import MetaTrader5 as mt5  # type: ignore
 except ImportError:
     mt5 = None
 
-from connection.mt5_connector import MT5Connector
-from data.market_data import MarketData
-from rules.market_regime_detector import MarketRegimeDetector, MarketRegime
-from rules.strategy_selector import StrategySelector, TradingStrategy
-from rules.news_filter import NewsFilter
-from rules.sentiment_analyzer import SentimentAnalyzer
-from rules.signal_engine import SignalEngine
-from rules.risk_manager import RiskManager
-from rules.trade_manager import TradeManager
-from execution.gold_order_manager import GoldOrderManager
-from analytics.trade_analytics import TradeAnalytics
-from utils.logger import TradingLogger
-from database.trade_db import TradeDatabase
+from connection.mt5_connector import MT5Connector  # type: ignore
+from data.market_data import MarketData  # type: ignore
+from rules.market_regime_detector import MarketRegimeDetector, MarketRegime  # type: ignore
+from rules.strategy_selector import StrategySelector, TradingStrategy  # type: ignore
+from rules.news_filter import NewsFilter  # type: ignore
+from rules.sentiment_analyzer import SentimentAnalyzer  # type: ignore
+from rules.signal_engine import SignalEngine  # type: ignore
+from rules.risk_manager import RiskManager  # type: ignore
+from rules.trade_manager import TradeManager  # type: ignore
+from execution.gold_order_manager import GoldOrderManager  # type: ignore
+from analytics.trade_analytics import TradeAnalytics  # type: ignore
+from utils.logger import TradingLogger  # type: ignore
+from database.trade_db import TradeDatabase  # type: ignore
 
 
 class GoldTradingBot:
