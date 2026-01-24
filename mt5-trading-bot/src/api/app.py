@@ -74,7 +74,7 @@ if LIMITER_AVAILABLE:
     limiter = Limiter(
         get_remote_address,
         app=app,
-        default_limits=["200 per day", "50 per hour"],
+        default_limits=["1000 per day", "200 per hour"],
         storage_uri="memory://"
     )
 
@@ -476,7 +476,7 @@ def get_positions():
 
 
 @app.route('/api/performance', methods=['GET'])
-@limiter.limit("10 per minute") if limiter else lambda f: f
+@limiter.limit("60 per minute") if limiter else lambda f: f
 def get_performance():
     """Get performance statistics"""
     try:
