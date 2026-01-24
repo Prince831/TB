@@ -61,7 +61,7 @@ class TradingBot:
                 broker_config_path = self.base_dir / broker_config_path
         
         if rules_config_path is None:
-            rules_config_path = self.base_dir / 'config' / 'trading_rules.json'
+            rules_config_path = self.base_dir / 'config' / 'trading_rules_simple.json'
         else:
             rules_config_path = Path(rules_config_path)
             if not rules_config_path.is_absolute():
