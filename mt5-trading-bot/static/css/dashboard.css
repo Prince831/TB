@@ -586,9 +586,7 @@ tbody tr:hover {
 ::-webkit-scrollbar-track {
     background: #f1f5f9;
     border-radius: 10px;
-}
-
-::-webkit-scrollbar-thumb {
+}::-webkit-scrollbar-thumb {
     background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
     border-radius: 10px;
 }::-webkit-scrollbar-thumb:hover {

@@ -81,6 +81,26 @@ if LIMITER_AVAILABLE:
 # Initialize database
 db = TradeDatabase()
 
+# Initialize persistent MT5 connector (stays connected to avoid IPC issues)
+mt5_connector = None
+
+def get_persistent_mt5_connector():
+    """Get or create persistent MT5 connector instance"""
+    global mt5_connector
+    if mt5_connector is None and MT5Connector:
+        try:
+            sys.path.insert(0, str(BASE_DIR / 'src'))
+            from utils.logger import TradingLogger
+            logger = TradingLogger("DashboardAPI")
+            config_path = get_config_path()
+            mt5_connector = MT5Connector(str(config_path), logger)
+            # Keep it connected persistently
+            if not mt5_connector.connect():
+                mt5_connector = None
+        except Exception:
+            mt5_connector = None
+    return mt5_connector
+
 # Simple API key authentication (in production, use proper JWT or OAuth)
 API_KEY = os.getenv('TRADING_BOT_API_KEY', 'default-dev-key-change-in-production')
 
@@ -176,21 +196,20 @@ def create_mt5_connector() -> Optional[Any]:
 
 
 def get_mt5_connection_info() -> Tuple[bool, Optional[Dict[str, Any]]]:
-    """Get MT5 connection status and account info
-    
-    Returns:
-        Tuple of (is_connected, account_info)
-    """
-    connector = create_mt5_connector()
+    """Get MT5 connection status and account info"""
+    connector = get_persistent_mt5_connector()
     if not connector:
         return False, None
     
     try:
-        if connector.is_connected() or connector.connect():
+        if connector.is_connected():
             account_info = connector.get_account_info()
-            connector.disconnect()
             return True, account_info
         else:
+            # Try to reconnect if disconnected
+            if connector.connect():
+                account_info = connector.get_account_info()
+                return True, account_info
             return False, None
     except Exception:
         return False, None
@@ -414,7 +433,7 @@ def get_positions():
         data_source = 'database'
         
         # Try to get positions directly from MT5 for accuracy
-        connector = create_mt5_connector()
+        connector = get_persistent_mt5_connector()
         if connector:
             try:
                 if connector.is_connected() or connector.connect():
@@ -423,7 +442,6 @@ def get_positions():
                     if mt5_positions:
                         positions_list = [convert_mt5_position_to_api_format(pos) for pos in mt5_positions]
                         data_source = 'mt5'
-                    connector.disconnect()
             except Exception:
                 pass  # Fall back to database if MT5 fetch fails
         
