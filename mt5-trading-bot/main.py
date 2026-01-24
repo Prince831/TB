@@ -176,13 +176,13 @@ class TradingBot:
             config_path = Path(config_path)
             if not config_path.exists():
                 raise FileNotFoundError(f"Config file not found: {config_path}")
-            
-            with open(config_path, 'r') as f:
+
+            with open(config_path, 'r', encoding='utf-8-sig') as f:
                 config = json.load(f)
-            
+
             if not isinstance(config, dict):
                 raise ValueError(f"Config file {config_path} must contain a JSON object")
-            
+
             return config
         except FileNotFoundError as e:
             self.logger.error(str(e))
