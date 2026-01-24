@@ -824,6 +824,7 @@ class TradingBot:
                         # Evaluate rules with real logic
                         signals = self.rule_engine.evaluate_rules(df, account_info, positions, correlation_data, session)
                         self.logger.info(f"{symbol} - Signal evaluation: {signals['reason']}")
+                        self.logger.info(f"{symbol} - Signals: buy={signals['buy']}, sell={signals['sell']}, hold={signals['hold']}, close_all={signals['close_all']}")
 
                     # Try to execute real trades
                     try:
