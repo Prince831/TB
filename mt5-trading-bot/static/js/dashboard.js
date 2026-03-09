@@ -89,6 +89,15 @@ async function fetchAPI(endpoint) {
     }
 }
 
+function getApiHeaders() {
+    const headers = { 'Content-Type': 'application/json' };
+    const apiKey = localStorage.getItem('tradingBotApiKey');
+    if (apiKey) {
+        headers['X-API-Key'] = apiKey;
+    }
+    return headers;
+}
+
 // ==================== Status Update Functions ====================
 
 /**
@@ -186,12 +195,16 @@ async function startBot() {
     startBtn.textContent = 'Starting...';
     
     try {
+        if (!localStorage.getItem('tradingBotApiKey')) {
+            const enteredKey = prompt('Enter Trading Bot API key:');
+            if (enteredKey) {
+                localStorage.setItem('tradingBotApiKey', enteredKey.trim());
+            }
+        }
+
         const response = await fetch(`${API_BASE}/bot/start`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-API-Key': 'default-dev-key-change-in-production'  // In production, get from secure source
-            }
+            headers: getApiHeaders()
         });
         
         const data = await response.json();
@@ -229,12 +242,16 @@ async function stopBot() {
     }
     
     try {
+        if (!localStorage.getItem('tradingBotApiKey')) {
+            const enteredKey = prompt('Enter Trading Bot API key:');
+            if (enteredKey) {
+                localStorage.setItem('tradingBotApiKey', enteredKey.trim());
+            }
+        }
+
         const response = await fetch(`${API_BASE}/bot/stop`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-API-Key': 'default-dev-key-change-in-production'  // In production, get from secure source
-            }
+            headers: getApiHeaders()
         });
         
         const data = await response.json();

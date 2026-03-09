@@ -88,6 +88,27 @@ class TestRiskManager(unittest.TestCase):
         expected_tp = entry_price + (100 * 0.0001)
         self.assertAlmostEqual(take_profit, expected_tp, places=5)
         self.assertGreater(take_profit, entry_price)
+
+    def test_calculate_position_size_with_symbol_info(self):
+        """Test position size calculation returns valid lot size"""
+        symbol_info = {
+            'point': 0.0001,
+            'trade_tick_value': 10.0,
+            'trade_tick_size': 0.0001,
+            'trade_contract_size': 100000,
+            'volume_step': 0.01,
+            'volume_min': 0.01,
+            'volume_max': 100.0
+        }
+        lot_size = self.risk_manager.calculate_position_size(
+            account_balance=10000,
+            entry_price=1.1000,
+            stop_loss_price=1.0950,
+            symbol='EURUSD',
+            symbol_info=symbol_info
+        )
+        self.assertGreaterEqual(lot_size, 0.01)
+        self.assertLessEqual(lot_size, 100.0)
     
     def test_validate_trade_allowed(self):
         """Test trade validation when trade is allowed"""

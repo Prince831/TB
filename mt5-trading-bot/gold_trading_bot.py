@@ -11,9 +11,11 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List
 import pandas as pd
 
-# Add src to path
+# Setup project paths for imports (must be done before other imports)
 base_dir = Path(__file__).parent
 sys.path.insert(0, str(base_dir / 'src'))
+from utils.env_config import setup_project_paths
+setup_project_paths(base_dir)
 
 try:
     import MetaTrader5 as mt5  # type: ignore
@@ -32,6 +34,12 @@ from rules.trade_manager import TradeManager  # type: ignore
 from execution.gold_order_manager import GoldOrderManager  # type: ignore
 from analytics.trade_analytics import TradeAnalytics  # type: ignore
 from utils.logger import TradingLogger  # type: ignore
+from utils.env_config import (
+    load_broker_config,
+    get_broker_config_path,
+    get_trading_rules_path,
+    load_trading_rules_config
+)  # type: ignore
 from database.trade_db import TradeDatabase  # type: ignore
 
 
@@ -46,13 +54,26 @@ class GoldTradingBot:
 
         # Resolve config paths
         if broker_config_path is None:
-            broker_config_path = self.base_dir / 'config' / 'broker_config.json'
+            broker_config_path = get_broker_config_path(self.base_dir)
+        else:
+            broker_config_path = Path(broker_config_path)
+            if not broker_config_path.is_absolute():
+                broker_config_path = self.base_dir / broker_config_path
+        
         if rules_config_path is None:
-            rules_config_path = self.base_dir / 'config' / 'trading_rules.json'
+            rules_config_path = get_trading_rules_path(self.base_dir, 'trading_rules.json')
+        else:
+            rules_config_path = Path(rules_config_path)
+            if not rules_config_path.is_absolute():
+                rules_config_path = self.base_dir / rules_config_path
 
-        # Load configurations
-        self.broker_config = self._load_config(broker_config_path)
-        self.rules_config = self._load_config(rules_config_path)
+        # Load configurations with centralized utilities
+        self.broker_config = load_broker_config(str(broker_config_path))
+        try:
+            self.rules_config = load_trading_rules_config(rules_config_path, self.base_dir)
+        except (FileNotFoundError, ValueError) as e:
+            self.logger.error(str(e))
+            raise ValueError(f"Failed to load configuration files: {e}")
 
         if not self.broker_config or not self.rules_config:
             raise ValueError("Failed to load configuration files")
@@ -91,14 +112,6 @@ class GoldTradingBot:
 
         self.logger.info("Gold Trading Bot initialized")
 
-    def _load_config(self, config_path) -> Dict:
-        """Load configuration file"""
-        try:
-            with open(config_path, 'r') as f:
-                return json.load(f)
-        except Exception as e:
-            self.logger.error(f"Failed to load config {config_path}: {e}")
-            return {}
 
     def _signal_handler(self, signum, frame):
         """Handle shutdown signals"""

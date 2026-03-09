@@ -106,6 +106,64 @@ class TradeDatabase:
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+
+        # News table (for market sentiment endpoint)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS news (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                description TEXT,
+                url TEXT UNIQUE,
+                source TEXT,
+                published_at TIMESTAMP,
+                sentiment TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # Backtest runs table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS backtest_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                strategy_name TEXT NOT NULL,
+                symbol TEXT,
+                timeframe TEXT,
+                start_date TEXT,
+                end_date TEXT,
+                initial_cash REAL DEFAULT 10000,
+                final_value REAL,
+                total_return_pct REAL,
+                total_trades INTEGER DEFAULT 0,
+                winning_trades INTEGER DEFAULT 0,
+                losing_trades INTEGER DEFAULT 0,
+                win_rate REAL DEFAULT 0,
+                max_drawdown_pct REAL DEFAULT 0,
+                sharpe_ratio REAL DEFAULT 0,
+                status TEXT DEFAULT 'running',
+                error_message TEXT,
+                config_json TEXT,
+                started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                completed_at TIMESTAMP
+            )
+        """)
+
+        # Backtest trades table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS backtest_trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id INTEGER NOT NULL,
+                side TEXT,
+                size REAL,
+                price REAL,
+                pnl REAL,
+                pnl_pct REAL,
+                entry_time TEXT,
+                exit_time TEXT,
+                note TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(run_id) REFERENCES backtest_runs(id) ON DELETE CASCADE
+            )
+        """)
         
         # Create indexes for better query performance
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_trades_symbol ON trades(symbol)")
@@ -114,6 +172,9 @@ class TradeDatabase:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_performance_date ON performance_metrics(date)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_positions_ticket ON positions(ticket)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_positions_symbol ON positions(symbol)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_news_published_at ON news(published_at)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_backtest_runs_started_at ON backtest_runs(started_at)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_backtest_trades_run_id ON backtest_trades(run_id)")
         
         self.conn.commit()
     
@@ -498,6 +559,186 @@ class TradeDatabase:
         cursor.execute(query, params)
         rows = cursor.fetchall()
         return [dict(row) for row in rows]
+
+    def save_news(self, news_items: List[Dict[str, Any]]) -> int:
+        """Save analyzed news items.
+
+        Returns:
+            Number of inserted/updated records
+        """
+        if not news_items:
+            return 0
+
+        cursor = self.conn.cursor()
+        inserted = 0
+
+        for item in news_items:
+            cursor.execute(
+                """
+                INSERT OR REPLACE INTO news (
+                    title, description, url, source, published_at, sentiment
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item.get('title', ''),
+                    item.get('description'),
+                    item.get('url'),
+                    item.get('source'),
+                    item.get('published_at'),
+                    item.get('sentiment'),
+                ),
+            )
+            inserted += 1
+
+        self.conn.commit()
+        return inserted
+
+    def get_recent_news(self, limit: int = 10) -> List[Dict[str, Any]]:
+        """Get recent news items ordered by published date."""
+        cursor = self.conn.cursor()
+        safe_limit = max(1, min(limit, 100))
+        cursor.execute(
+            """
+            SELECT id, title, description, url, source, published_at, sentiment, created_at
+            FROM news
+            ORDER BY COALESCE(published_at, created_at) DESC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        )
+        return [dict(row) for row in cursor.fetchall()]
+
+    def create_backtest_run(self, run_data: Dict[str, Any]) -> int:
+        """Create a new backtest run and return its ID."""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO backtest_runs (
+                strategy_name, symbol, timeframe, start_date, end_date,
+                initial_cash, status, config_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_data.get('strategy_name', 'RuleStrategy'),
+                run_data.get('symbol'),
+                run_data.get('timeframe'),
+                run_data.get('start_date'),
+                run_data.get('end_date'),
+                run_data.get('initial_cash', 10000),
+                run_data.get('status', 'running'),
+                json.dumps(run_data.get('config', {})),
+            ),
+        )
+        self.conn.commit()
+        return int(cursor.lastrowid)
+
+    def complete_backtest_run(self, run_id: int, summary: Dict[str, Any]) -> bool:
+        """Mark a backtest run as completed and store summary metrics."""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """
+            UPDATE backtest_runs
+            SET
+                final_value = ?,
+                total_return_pct = ?,
+                total_trades = ?,
+                winning_trades = ?,
+                losing_trades = ?,
+                win_rate = ?,
+                max_drawdown_pct = ?,
+                sharpe_ratio = ?,
+                status = 'completed',
+                completed_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (
+                summary.get('final_value'),
+                summary.get('total_return_pct'),
+                summary.get('total_trades', 0),
+                summary.get('winning_trades', 0),
+                summary.get('losing_trades', 0),
+                summary.get('win_rate', 0),
+                summary.get('max_drawdown_pct', 0),
+                summary.get('sharpe_ratio', 0),
+                run_id,
+            ),
+        )
+        self.conn.commit()
+        return cursor.rowcount > 0
+
+    def fail_backtest_run(self, run_id: int, error_message: str) -> bool:
+        """Mark a backtest run as failed."""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """
+            UPDATE backtest_runs
+            SET status = 'failed', error_message = ?, completed_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (error_message[:1000], run_id),
+        )
+        self.conn.commit()
+        return cursor.rowcount > 0
+
+    def add_backtest_trade(self, run_id: int, trade: Dict[str, Any]) -> int:
+        """Store a backtest trade record."""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO backtest_trades (
+                run_id, side, size, price, pnl, pnl_pct, entry_time, exit_time, note
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_id,
+                trade.get('side'),
+                trade.get('size'),
+                trade.get('price'),
+                trade.get('pnl'),
+                trade.get('pnl_pct'),
+                trade.get('entry_time'),
+                trade.get('exit_time'),
+                trade.get('note'),
+            ),
+        )
+        self.conn.commit()
+        return int(cursor.lastrowid)
+
+    def get_backtest_runs(self, limit: int = 20, offset: int = 0) -> List[Dict[str, Any]]:
+        """List backtest runs (newest first)."""
+        cursor = self.conn.cursor()
+        safe_limit = max(1, min(limit, 200))
+        safe_offset = max(0, offset)
+        cursor.execute(
+            """
+            SELECT *
+            FROM backtest_runs
+            ORDER BY started_at DESC, id DESC
+            LIMIT ? OFFSET ?
+            """,
+            (safe_limit, safe_offset),
+        )
+        return [dict(row) for row in cursor.fetchall()]
+
+    def get_backtest_run(self, run_id: int) -> Optional[Dict[str, Any]]:
+        """Get one backtest run with associated trades."""
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT * FROM backtest_runs WHERE id = ?", (run_id,))
+        run = cursor.fetchone()
+        if not run:
+            return None
+
+        run_dict = dict(run)
+        cursor.execute(
+            """
+            SELECT * FROM backtest_trades
+            WHERE run_id = ?
+            ORDER BY COALESCE(exit_time, entry_time) ASC, id ASC
+            """,
+            (run_id,),
+        )
+        run_dict['trades'] = [dict(row) for row in cursor.fetchall()]
+        return run_dict
     
     def close(self):
         """Close database connection"""

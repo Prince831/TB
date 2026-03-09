@@ -310,10 +310,6 @@ class OrderManager:
             'comment': result.comment
         }
     
-    def get_positions_by_symbol(self, symbol: str) -> list:
-        """Get all positions for a specific symbol"""
-        return self.connector.get_positions(symbol)
-    
     def get_total_profit(self, symbol: Optional[str] = None) -> float:
         """Get total profit from all positions or specific symbol"""
         positions = self.connector.get_positions(symbol)

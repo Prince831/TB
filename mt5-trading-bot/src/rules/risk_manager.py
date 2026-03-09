@@ -2,7 +2,10 @@
 Risk Management Module
 Handles position sizing, risk limits, and trade validation for Gold trading
 """
-import MetaTrader5 as mt5
+try:
+    import MetaTrader5 as mt5  # type: ignore
+except ImportError:
+    mt5 = None
 from typing import Dict, Optional, Tuple
 from datetime import datetime, date
 

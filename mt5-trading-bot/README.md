@@ -32,6 +32,8 @@ A professional algorithmic trading bot for MetaTrader 5 that connects to your br
 
 ## Quick Start
 
+Installation and environment setup are documented in `QUICK_INSTALL.md` (single source of truth).
+
 ### 1. Install Dependencies
 
 **⚠️ Windows Required**: These commands must be run on Windows.
@@ -39,6 +41,12 @@ A professional algorithmic trading bot for MetaTrader 5 that connects to your br
 ```bash
 cd mt5-trading-bot
 pip install -r requirements.txt
+```
+
+For optional backtesting support:
+
+```bash
+pip install -r requirements-backtesting.txt
 ```
 
 **Note**: On macOS/Linux, `MetaTrader5` package is not available. You must use Windows (or Windows VM/server).
@@ -63,6 +71,7 @@ Required environment variables:
 MT5_LOGIN=12345678
 MT5_PASSWORD=your_password_here
 MT5_SERVER=YourBroker-Demo
+TRADING_BOT_API_KEY=change-this-to-a-random-secret
 ```
 
 **Option B: Config File**
@@ -153,6 +162,9 @@ All API endpoints are available at `/api/*`:
 - `GET /api/performance` - Performance statistics and daily metrics
 - `GET /api/config` - Bot configuration (safe, no sensitive data)
 - `GET /api/health` - Health check endpoint
+- `POST /api/backtest/run` - Run a backtest (requires `X-API-Key`)
+- `GET /api/backtest/runs` - List recent backtest runs
+- `GET /api/backtest/runs/{id}` - Get one backtest run with trades
 
 ## Configuration
 

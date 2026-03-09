@@ -10,7 +10,7 @@ import platform
 import os
 import json
 from datetime import datetime, timedelta
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any, Optional, Tuple, List
 
 # Try to import CORS (optional)
 try:
@@ -44,12 +44,19 @@ sys.path.insert(0, str(Path(__file__).parent.parent))  # src directory
 
 try:
     from database.trade_db import TradeDatabase
-    from utils.env_config import load_broker_config as load_env_config
+    from utils.env_config import load_broker_config as _load_broker_config, get_broker_config_path
 except ImportError:
     # Fallback for direct execution
     sys.path.insert(0, str(Path(__file__).parent.parent))
     from database.trade_db import TradeDatabase
-    load_env_config = None
+    from utils.env_config import load_broker_config as _load_broker_config, get_broker_config_path
+
+try:
+    from backtesting.backtrader_engine import run_backtest
+    BACKTESTING_AVAILABLE = True
+except ImportError:
+    run_backtest = None  # type: ignore[assignment]
+    BACKTESTING_AVAILABLE = False
 
 # MT5Connector is optional (dashboard works without MT5 installed)
 MT5Connector = None
@@ -102,12 +109,16 @@ def get_persistent_mt5_connector():
     return mt5_connector
 
 # Simple API key authentication (in production, use proper JWT or OAuth)
-API_KEY = os.getenv('TRADING_BOT_API_KEY', 'default-dev-key-change-in-production')
+API_KEY = os.getenv('TRADING_BOT_API_KEY')
+if not API_KEY:
+    print("Warning: TRADING_BOT_API_KEY is not set. Protected endpoints are disabled.")
 
 
 def require_api_key(f):
     """Decorator to require API key authentication"""
     def decorated_function(*args, **kwargs):
+        if not API_KEY:
+            return jsonify({'error': 'TRADING_BOT_API_KEY is not configured on server'}), 503
         provided_key = request.headers.get('X-API-Key') or request.args.get('api_key')
         if not provided_key or provided_key != API_KEY:
             return jsonify({'error': 'Invalid or missing API key'}), 401
@@ -130,7 +141,7 @@ bot_status = {
 
 def get_config_path() -> Path:
     """Get the broker config path"""
-    return BASE_DIR / 'config' / 'broker_config.json'
+    return get_broker_config_path(BASE_DIR)
 
 
 def load_broker_config() -> Dict[str, Any]:
@@ -139,20 +150,8 @@ def load_broker_config() -> Dict[str, Any]:
     Returns:
         Dictionary with broker config
     """
-    if load_env_config:
-        # Use the proper env_config loader that handles both .env and JSON
-        return load_env_config(str(get_config_path()))
-    else:
-        # Fallback to simple JSON loading
-        config_path = get_config_path()
-        if not config_path.exists():
-            return {}
-
-        try:
-            with open(config_path, 'r') as f:
-                return json.load(f)
-        except Exception:
-            return {}
+    # Use centralized config loader (imported at top of file)
+    return _load_broker_config(str(get_config_path()))
 
 
 def get_symbols_and_timeframe() -> Tuple[str, list, str]:
@@ -232,6 +231,11 @@ def format_date_for_json(date_value) -> Optional[str]:
     else:
         # Fallback: convert to string
         return str(date_value)
+
+
+def is_debug_enabled() -> bool:
+    """Enable debug only when explicitly requested via environment."""
+    return os.getenv('FLASK_DEBUG', '0').lower() in {'1', 'true', 'yes', 'on'}
 
 
 def convert_mt5_position_to_api_format(pos: Dict[str, Any]) -> Dict[str, Any]:
@@ -628,8 +632,8 @@ def start_bot():
             process = subprocess.Popen(
                 [python_cmd, str(main_script)],
                 cwd=str(BASE_DIR),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL
             )
             
             bot_status['process'] = process
@@ -755,10 +759,11 @@ def get_market_sentiment():
             'sentiment': item.sentiment
         } for item in analyzed_news]
 
-        db.save_news(news_dicts)
+        if hasattr(db, 'save_news'):
+            db.save_news(news_dicts)
 
         summary = analyzer.get_market_sentiment(analyzed_news)
-        recent_news = db.get_recent_news(10)
+        recent_news = db.get_recent_news(10) if hasattr(db, 'get_recent_news') else news_dicts[:10]
 
         return jsonify({
             'summary': summary,
@@ -773,8 +778,78 @@ def get_market_sentiment():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/backtest/run', methods=['POST'])
+@limiter.limit("10 per hour") if limiter else lambda f: f
+@require_api_key
+def run_backtest_endpoint():
+    """Run a backtest and persist run metrics/trades."""
+    if not BACKTESTING_AVAILABLE or run_backtest is None:
+        return jsonify({'error': 'Backtesting dependencies are not available'}), 503
+
+    payload = request.get_json(silent=True) or {}
+    rules_config = payload.get('rules_config', {})
+    if not isinstance(rules_config, dict):
+        return jsonify({'error': 'rules_config must be a JSON object'}), 400
+
+    run_id = db.create_backtest_run({
+        'strategy_name': payload.get('strategy_name', 'RuleStrategy'),
+        'symbol': payload.get('symbol'),
+        'timeframe': payload.get('timeframe'),
+        'start_date': payload.get('start_date'),
+        'end_date': payload.get('end_date'),
+        'initial_cash': payload.get('initial_cash', 10000),
+        'config': payload,
+        'status': 'running',
+    })
+
+    try:
+        result = run_backtest(payload)
+        trades: List[Dict[str, Any]] = result.get('trades', [])
+        for trade in trades:
+            db.add_backtest_trade(run_id, trade)
+        db.complete_backtest_run(run_id, result.get('summary', {}))
+
+        return jsonify({
+            'run_id': run_id,
+            'status': 'completed',
+            'summary': result.get('summary', {}),
+            'trades_count': len(trades),
+            'timestamp': datetime.now().isoformat(),
+        }), 200
+    except Exception as exc:
+        db.fail_backtest_run(run_id, str(exc))
+        return jsonify({'error': str(exc), 'run_id': run_id}), 500
+
+
+@app.route('/api/backtest/runs', methods=['GET'])
+@limiter.limit("30 per minute") if limiter else lambda f: f
+def get_backtest_runs_endpoint():
+    """Return recent backtest run metadata."""
+    limit = request.args.get('limit', 20, type=int)
+    offset = request.args.get('offset', 0, type=int)
+    runs = db.get_backtest_runs(limit=limit, offset=offset)
+    return jsonify({
+        'runs': runs,
+        'count': len(runs),
+        'timestamp': datetime.now().isoformat(),
+    }), 200
+
+
+@app.route('/api/backtest/runs/<int:run_id>', methods=['GET'])
+@limiter.limit("30 per minute") if limiter else lambda f: f
+def get_backtest_run_endpoint(run_id: int):
+    """Return full details for one backtest run."""
+    run = db.get_backtest_run(run_id)
+    if not run:
+        return jsonify({'error': 'Backtest run not found'}), 404
+    return jsonify({
+        'run': run,
+        'timestamp': datetime.now().isoformat(),
+    }), 200
+
+
 if __name__ == '__main__':
     print("Starting Trading Bot Dashboard API Server...")
     print("Dashboard available at: http://localhost:5000")
     print("API endpoints available at: http://localhost:5000/api/*")
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(debug=is_debug_enabled(), host='0.0.0.0', port=5000)

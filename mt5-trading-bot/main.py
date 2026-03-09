@@ -11,9 +11,11 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List
 import pandas as pd
 
-# Add src to path (using absolute path from script location)
+# Setup project paths for imports (must be done before other imports)
 base_dir = Path(__file__).parent
 sys.path.insert(0, str(base_dir / 'src'))
+from utils.env_config import setup_project_paths
+setup_project_paths(base_dir)
 
 try:
     import MetaTrader5 as mt5  # type: ignore
@@ -26,7 +28,12 @@ try:
 except ImportError:
     Client = None
 from connection.mt5_connector import MT5Connector  # type: ignore
-from utils.env_config import load_broker_config  # type: ignore
+from utils.env_config import (
+    load_broker_config,
+    get_broker_config_path,
+    get_trading_rules_path,
+    load_trading_rules_config
+)  # type: ignore
 from data.market_data import MarketData  # type: ignore
 from rules.risk_manager import RiskManager  # type: ignore
 from rules.rule_engine import RuleEngine  # type: ignore
@@ -55,14 +62,14 @@ class TradingBot:
         
         # Resolve config paths relative to script directory
         if broker_config_path is None:
-            broker_config_path = self.base_dir / 'config' / 'broker_config.json'
+            broker_config_path = get_broker_config_path(self.base_dir)
         else:
             broker_config_path = Path(broker_config_path)
             if not broker_config_path.is_absolute():
                 broker_config_path = self.base_dir / broker_config_path
         
         if rules_config_path is None:
-            rules_config_path = self.base_dir / 'config' / 'trading_rules_simple.json'
+            rules_config_path = get_trading_rules_path(self.base_dir)
         else:
             rules_config_path = Path(rules_config_path)
             if not rules_config_path.is_absolute():
@@ -70,7 +77,11 @@ class TradingBot:
         
         # Load configurations with validation
         self.broker_config = load_broker_config(str(broker_config_path))
-        self.rules_config = self.load_config(rules_config_path)
+        try:
+            self.rules_config = load_trading_rules_config(rules_config_path, self.base_dir)
+        except (FileNotFoundError, ValueError) as e:
+            self.logger.error(str(e))
+            raise
         
         # Validate configurations
         if not self.broker_config:
@@ -171,26 +182,6 @@ class TradingBot:
         signal.signal(signal.SIGINT, self.signal_handler)
         signal.signal(signal.SIGTERM, self.signal_handler)
     
-    def load_config(self, config_path: Path) -> Dict[str, Any]:
-        """Load configuration from JSON file with validation"""
-        try:
-            config_path = Path(config_path)
-            if not config_path.exists():
-                raise FileNotFoundError(f"Config file not found: {config_path}")
-
-            with open(config_path, 'r', encoding='utf-8-sig') as f:
-                config = json.load(f)
-
-            if not isinstance(config, dict):
-                raise ValueError(f"Config file {config_path} must contain a JSON object")
-
-            return config
-        except FileNotFoundError as e:
-            self.logger.error(str(e))
-            raise
-        except json.JSONDecodeError as e:
-            self.logger.error(f"Invalid JSON in {config_path}: {e}")
-            raise
     
     def signal_handler(self, signum, frame):
         """Handle shutdown signals"""

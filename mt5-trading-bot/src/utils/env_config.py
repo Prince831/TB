@@ -3,6 +3,7 @@ Environment Configuration Utilities
 Handles loading configuration from environment variables with fallback to config files
 """
 import os
+import sys
 from pathlib import Path
 from typing import Optional, Dict, Any
 import json
@@ -105,4 +106,89 @@ def is_debug_mode() -> bool:
     """Check if debug mode is enabled"""
     debug_env = os.getenv('MT5_DEBUG', 'false').lower()
     return debug_env in ('true', '1', 'yes', 'on')
+
+
+def setup_project_paths(base_dir: Optional[Path] = None):
+    """Setup project paths in sys.path for imports
+    
+    Args:
+        base_dir: Base directory of project. If None, auto-detects from file location.
+    """
+    if base_dir is None:
+        base_dir = Path(__file__).parent.parent.parent
+    
+    src_dir = base_dir / 'src'
+    
+    # Add src directory if not already in path
+    if str(src_dir) not in sys.path:
+        sys.path.insert(0, str(src_dir))
+    
+    # Add base directory if not already in path
+    if str(base_dir) not in sys.path:
+        sys.path.insert(0, str(base_dir))
+
+
+def get_broker_config_path(base_dir: Optional[Path] = None) -> Path:
+    """Get broker config file path
+    
+    Args:
+        base_dir: Base directory of project. If None, auto-detects.
+    
+    Returns:
+        Path to broker_config.json
+    """
+    if base_dir is None:
+        base_dir = Path(__file__).parent.parent.parent
+    return base_dir / 'config' / 'broker_config.json'
+
+
+def get_trading_rules_path(base_dir: Optional[Path] = None, 
+                          filename: str = 'trading_rules_simple.json') -> Path:
+    """Get trading rules config file path
+    
+    Args:
+        base_dir: Base directory of project. If None, auto-detects.
+        filename: Name of trading rules file (default: trading_rules_simple.json)
+    
+    Returns:
+        Path to trading rules config file
+    """
+    if base_dir is None:
+        base_dir = Path(__file__).parent.parent.parent
+    return base_dir / 'config' / filename
+
+
+def load_trading_rules_config(config_path: Optional[Path] = None, 
+                             base_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """Load trading rules configuration from JSON file
+    
+    Args:
+        config_path: Path to config file. If None, uses default.
+        base_dir: Base directory of project. If None, auto-detects.
+    
+    Returns:
+        Dictionary with trading rules configuration
+    
+    Raises:
+        FileNotFoundError: If config file not found
+        ValueError: If config file is invalid JSON
+    """
+    if config_path is None:
+        config_path = get_trading_rules_path(base_dir)
+    else:
+        config_path = Path(config_path)
+    
+    if not config_path.exists():
+        raise FileNotFoundError(f"Config file not found: {config_path}")
+    
+    try:
+        with open(config_path, 'r', encoding='utf-8-sig') as f:
+            config = json.load(f)
+        
+        if not isinstance(config, dict):
+            raise ValueError(f"Config file {config_path} must contain a JSON object")
+        
+        return config
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Invalid JSON in {config_path}: {e}")
 
