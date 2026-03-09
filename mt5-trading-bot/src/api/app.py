@@ -11,6 +11,7 @@ import os
 import json
 from datetime import datetime, timedelta
 from typing import Dict, Any, Optional, Tuple, List
+from functools import wraps
 
 # Try to import CORS (optional)
 try:
@@ -116,6 +117,7 @@ if not API_KEY:
 
 def require_api_key(f):
     """Decorator to require API key authentication"""
+    @wraps(f)
     def decorated_function(*args, **kwargs):
         if not API_KEY:
             return jsonify({'error': 'TRADING_BOT_API_KEY is not configured on server'}), 503
@@ -123,7 +125,6 @@ def require_api_key(f):
         if not provided_key or provided_key != API_KEY:
             return jsonify({'error': 'Invalid or missing API key'}), 401
         return f(*args, **kwargs)
-    decorated_function.__name__ = f.__name__
     return decorated_function
 
 # Store bot status (in production, use Redis or database)

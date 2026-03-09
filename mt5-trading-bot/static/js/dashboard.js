@@ -98,6 +98,19 @@ function getApiHeaders() {
     return headers;
 }
 
+function ensureApiKey() {
+    const existingKey = localStorage.getItem('tradingBotApiKey');
+    if (existingKey) return existingKey;
+
+    const enteredKey = prompt('Enter Trading Bot API key:');
+    if (enteredKey && enteredKey.trim()) {
+        const trimmed = enteredKey.trim();
+        localStorage.setItem('tradingBotApiKey', trimmed);
+        return trimmed;
+    }
+    return null;
+}
+
 // ==================== Status Update Functions ====================
 
 /**
@@ -195,11 +208,11 @@ async function startBot() {
     startBtn.textContent = 'Starting...';
     
     try {
-        if (!localStorage.getItem('tradingBotApiKey')) {
-            const enteredKey = prompt('Enter Trading Bot API key:');
-            if (enteredKey) {
-                localStorage.setItem('tradingBotApiKey', enteredKey.trim());
-            }
+        if (!ensureApiKey()) {
+            showNotification('API key is required to start the bot.', 'error');
+            startBtn.disabled = false;
+            startBtn.textContent = '▶ Start Bot';
+            return;
         }
 
         const response = await fetch(`${API_BASE}/bot/start`, {
@@ -242,11 +255,11 @@ async function stopBot() {
     }
     
     try {
-        if (!localStorage.getItem('tradingBotApiKey')) {
-            const enteredKey = prompt('Enter Trading Bot API key:');
-            if (enteredKey) {
-                localStorage.setItem('tradingBotApiKey', enteredKey.trim());
-            }
+        if (!ensureApiKey()) {
+            showNotification('API key is required to stop the bot.', 'error');
+            stopBtn.disabled = false;
+            stopBtn.textContent = '⏹ Stop Bot';
+            return;
         }
 
         const response = await fetch(`${API_BASE}/bot/stop`, {

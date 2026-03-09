@@ -610,6 +610,12 @@ class TradeDatabase:
 
     def create_backtest_run(self, run_data: Dict[str, Any]) -> int:
         """Create a new backtest run and return its ID."""
+        config = run_data.get('config', {})
+        try:
+            config_json = json.dumps(config)
+        except (TypeError, ValueError):
+            config_json = json.dumps({'raw_config': str(config)})
+
         cursor = self.conn.cursor()
         cursor.execute(
             """
@@ -626,7 +632,7 @@ class TradeDatabase:
                 run_data.get('end_date'),
                 run_data.get('initial_cash', 10000),
                 run_data.get('status', 'running'),
-                json.dumps(run_data.get('config', {})),
+                config_json,
             ),
         )
         self.conn.commit()
@@ -729,6 +735,11 @@ class TradeDatabase:
             return None
 
         run_dict = dict(run)
+        if run_dict.get('config_json'):
+            try:
+                run_dict['config'] = json.loads(run_dict['config_json'])
+            except (TypeError, ValueError):
+                run_dict['config'] = {'raw_config': run_dict['config_json']}
         cursor.execute(
             """
             SELECT * FROM backtest_trades
